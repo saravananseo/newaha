@@ -8,8 +8,8 @@ An installable, offline-capable web app. No build step.
 - Daily: every entry, filters, whole-day entry, CSV download
 - Monthly: month picker, day-by-day chart, breakdowns, year-at-a-glance table
 - Portfolio: balances, allocation, holdings, balance trend, record month-end balances
-- Invest: Fixed deposits, Gold (with a 24K rate setting), Gold loans
-- Upload: bulk import from .xlsx / .csv (Daily, Portfolio, FDs, Gold loans, Gold)
+- Invest: Fixed deposits, Gold (24K rate setting), Stocks (lots + price list), Land (monthly value growth), Gold loans
+- Upload: bulk import from .xlsx / .csv (Daily, Portfolio, FDs, Gold loans, Gold, Stocks, Land)
 - Settings (gear icon): backup, restore, reset. Theme toggle is next to it.
 
 ## Files

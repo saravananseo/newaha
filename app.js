@@ -163,6 +163,9 @@ function seedState() {
     fds: SEED.fds.map(f => ({ ...f })),
     gold: [],
     goldRate: { rate24: null, premium: 0, updated: null },
+    stocks: [],
+    stockPrices: {},
+    land: [],
   };
 }
 function loadState() {
@@ -174,6 +177,9 @@ function loadState() {
         if (!Array.isArray(s.fds)) s.fds = SEED.fds.map(f => ({ ...f })); // migrate saves made before FDs existed
         if (!Array.isArray(s.gold)) s.gold = [];
         if (!s.goldRate) s.goldRate = { rate24: null, premium: 0, updated: null };
+        if (!Array.isArray(s.stocks)) s.stocks = [];
+        if (!s.stockPrices) s.stockPrices = {};
+        if (!Array.isArray(s.land)) s.land = [];
         return s;
       }
     }
@@ -996,9 +1002,10 @@ const labelsOf = n => range(1, n).map(String);
    Invest view (Fixed deposits · Gold · Gold loans)
    ================================================================ */
 function viewInvest() {
-  const tabs = [['fds', 'Fixed deposits'], ['gold', 'Gold'], ['loans', 'Gold loans']];
+  const tabs = [['fds', 'Fixed deposits'], ['gold', 'Gold'], ['stocks', 'Stocks'], ['land', 'Land'], ['loans', 'Gold loans']];
   const chips = tabs.map(([v, l]) => `<button class="chip" data-set="investTab" data-value="${v}" aria-pressed="${ui.investTab === v}">${l}</button>`).join('');
-  const body = ui.investTab === 'gold' ? viewGold() : ui.investTab === 'loans' ? viewLoans() : viewFDs();
+  const bodies = { gold: viewGold, stocks: viewStocks, land: viewLand, loans: viewLoans };
+  const body = (bodies[ui.investTab] || viewFDs)();
   return `<div class="hscroll" role="group" aria-label="Investments">${chips}</div>${body}`;
 }
 
@@ -1234,6 +1241,20 @@ const UPLOAD_TYPES = {
     tip: 'If Total invested is blank it is worked out as weight × price.',
     replaceLabel: 'Replace all existing gold holdings',
   },
+  stocks: {
+    icon: '📈', title: 'Stocks', sub: 'Buy lots and current price',
+    cols: ['Stock or symbol', 'Buy date', 'Quantity', 'Buy price / share', 'Total invested (optional)', 'Current price (optional)', 'Note'],
+    sample: [['TCS', '2025-06-10', 10, 3400, '', 3900, 'First lot'], ['INFY', '2026-02-02', 25, 1500, 37500, 1620, '']],
+    tip: 'If Total invested is blank it is worked out as quantity × price. A current price sets the price for that stock.',
+    replaceLabel: 'Replace all existing stock lots',
+  },
+  land: {
+    icon: '🏞️', title: 'Land', sub: 'Monthly land values',
+    cols: ['Property name', 'Month (2026-03, Mar 2026, or 1 to 12)', 'Value that month', 'Amount invested (optional)', 'Location (optional)', 'Purchase date (optional)', 'Note'],
+    sample: [['Plot A', '2026-01', 2500000, 2400000, 'Near highway', '2025-12-01', ''], ['Plot A', '2026-02', 2540000, '', '', '', '']],
+    tip: 'One row per property per month. Rows with the same property name are combined, so you can import a whole value history at once.',
+    replaceLabel: 'Replace all existing land records',
+  },
 };
 
 /* ---- cell readers ---- */
@@ -1403,6 +1424,48 @@ function parseUpload(type, rows, year) {
       if (!(invested > 0)) return bad(n, 'needs price per gram or total invested');
       items.push({ date, carat, grams, price, invested, note: cellText(r[c.note]) });
     });
+  } else if (type === 'stocks') {
+    const c = mapCols(header, {
+      name: { find: ['stock', 'symbol', 'scrip', 'company', 'name'], pos: 0 }, date: { find: ['date', 'purchase'], pos: 1 },
+      qty: { find: ['qty', 'quantity', 'shares', 'units'], pos: 2 }, price: { find: ['buy', 'price', 'avg'], pos: 3 },
+      invested: { find: ['invested', 'total', 'amount'], pos: 4 }, current: { find: ['current', 'ltp', 'market'], pos: 5 }, note: { find: ['note', 'remark'], pos: 6 },
+    });
+    data.forEach((r, i) => {
+      if (blank(r)) return;
+      const n = i + 2;
+      const name = cellText(r[c.name]);
+      const date = cellDate(r[c.date], year);
+      const qty = cellNum(r[c.qty]);
+      let price = cellNum(r[c.price]);
+      let invested = cellNum(r[c.invested]);
+      if (!name) return bad(n, 'stock name is missing');
+      if (!date) return bad(n, 'buy date not recognised');
+      if (!(qty > 0)) return bad(n, 'quantity must be above zero');
+      if (!(invested > 0) && price > 0) invested = Math.round(qty * price * 100) / 100;
+      if (!(price > 0) && invested > 0) price = Math.round((invested / qty) * 100) / 100;
+      if (!(invested > 0)) return bad(n, 'needs buy price or total invested');
+      items.push({ name, date, qty, price, invested, current: cellNum(r[c.current]), note: cellText(r[c.note]) });
+    });
+  } else if (type === 'land') {
+    const c = mapCols(header, {
+      name: { find: ['property', 'plot', 'name'], pos: 0 }, month: { find: ['month'], pos: 1 }, value: { find: ['value', 'market'], pos: 2 },
+      cost: { find: ['invested', 'cost', 'purchase price'], pos: 3 }, location: { find: ['location', 'place'], pos: 4 },
+      date: { find: ['purchase', 'bought'], pos: 5 }, note: { find: ['note', 'remark'], pos: 6 },
+    });
+    data.forEach((r, i) => {
+      if (blank(r)) return;
+      const n = i + 2;
+      const name = cellText(r[c.name]);
+      const monthRaw = r[c.month];
+      const month = monthRaw == null || monthRaw === '' ? null : cellMonth(monthRaw, year);
+      const value = cellNum(r[c.value]);
+      const cost = cellNum(r[c.cost]);
+      if (!name) return bad(n, 'property name is missing');
+      if (monthRaw != null && monthRaw !== '' && !month) return bad(n, 'month not recognised');
+      if (!(value > 0) && !(cost > 0)) return bad(n, 'needs a value or an amount invested');
+      if (value > 0 && !month) return bad(n, 'a value needs a month');
+      items.push({ name, month, value: value > 0 ? value : null, cost: cost > 0 ? cost : null, location: cellText(r[c.location]), date: cellDate(r[c.date], year) || '', note: cellText(r[c.note]) });
+    });
   }
   return { items, errors, assetNames };
 }
@@ -1411,6 +1474,7 @@ function previewTable(type, items) {
   const head = {
     daily: ['Date', 'Type', 'Category', 'Amount'], portfolio: ['Month', 'Assets', 'Total'],
     fds: ['Date', 'Capital', 'Rate', 'Closed'], loans: ['Loan', 'Given', 'Capital', 'Released'], gold: ['Date', 'Carat', 'Grams', 'Invested'],
+    stocks: ['Stock', 'Date', 'Qty', 'Invested'], land: ['Property', 'Month', 'Value', 'Invested'],
   }[type];
   const cells = it => {
     switch (type) {
@@ -1418,6 +1482,8 @@ function previewTable(type, items) {
       case 'portfolio': return [it.month, Object.keys(it.values).length, inr(sum(Object.values(it.values)))];
       case 'fds': return [fmtDate(it.given), inr(it.capital), `${Number((it.rate * 100).toFixed(2))}%`, it.release ? fmtDate(it.release) : 'Open'];
       case 'loans': return [it.ref || '—', fmtDate(it.given), inr(it.capital), it.release ? fmtDate(it.release) : 'Open'];
+      case 'stocks': return [it.name, fmtDate(it.date), num2(it.qty), inr(it.invested)];
+      case 'land': return [it.name, it.month || '—', it.value ? inr(it.value) : '—', it.cost ? inr(it.cost) : '—'];
       default: return [fmtDate(it.date), `${it.carat}K`, num2(it.grams), inr(it.invested)];
     }
   };
@@ -1535,12 +1601,430 @@ function runImport() {
   } else if (u.type === 'gold') {
     if (u.replace) state.gold = [];
     items.forEach(i => state.gold.push({ id: 'G' + newId(), ...i }));
+  } else if (u.type === 'stocks') {
+    if (u.replace) { state.stocks = []; state.stockPrices = {}; }
+    items.forEach(i => {
+      const { current, ...lot } = i;
+      state.stocks.push({ id: 'T' + newId(), ...lot });
+      if (current > 0) state.stockPrices[symKey(i.name)] = current;
+    });
+  } else if (u.type === 'land') {
+    if (u.replace) state.land = [];
+    items.forEach(i => {
+      let l = state.land.find(x => x.name.toLowerCase() === i.name.toLowerCase());
+      if (!l) {
+        l = { id: 'N' + newId(), name: i.name, location: '', date: '', cost: 0, note: '', values: {} };
+        state.land.push(l);
+      }
+      if (i.cost && !l.cost) l.cost = i.cost;
+      if (i.location && !l.location) l.location = i.location;
+      if (i.date && !l.date) l.date = i.date;
+      if (i.note && !l.note) l.note = i.note;
+      if (i.month && i.value) l.values[i.month] = i.value;
+    });
+    state.land.forEach(l => { if (!l.cost) { const vk = Object.keys(l.values).sort(); l.cost = vk.length ? l.values[vk[0]] : 0; } });
   }
   persist();
   uploadLog.unshift({ type: T.title, count: items.length, skipped: errors.length, file: u.fileName, when: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
   ui.up.rows = null; ui.up.fileName = ''; ui.up.sheet = '';
   toast(`${items.length} row${items.length === 1 ? '' : 's'} imported`);
   render();
+}
+
+/* ================================================================
+   Stocks
+   ================================================================ */
+const symKey = s => String(s || '').trim().toUpperCase();
+const stockPrice = name => Number((state.stockPrices || {})[symKey(name)]) || 0;
+function stockInfo(s) {
+  const p = stockPrice(s.name);
+  const value = p ? s.qty * p : null;
+  return { price: p, value, pl: value == null ? null : value - s.invested };
+}
+function stockGroups() {
+  const map = {};
+  for (const s of state.stocks) {
+    const k = symKey(s.name);
+    const g = map[k] || (map[k] = { key: k, name: s.name, qty: 0, invested: 0, lots: 0 });
+    g.qty += s.qty; g.invested += s.invested; g.lots += 1;
+  }
+  return Object.values(map).sort((a, b) => b.invested - a.invested);
+}
+const plText = v => (v == null ? '—' : (v >= 0 ? '+' : '−') + inr(Math.abs(v)));
+const plCls = v => (v == null ? '' : v >= 0 ? 'pos' : 'neg');
+
+function viewStocks() {
+  const groups = stockGroups();
+  const lots = state.stocks.map(s => ({ s, I: stockInfo(s) })).sort((a, b) => b.s.date.localeCompare(a.s.date));
+  const invested = sum(state.stocks.map(s => s.invested));
+  const priced = lots.filter(l => l.I.value != null);
+  const value = sum(priced.map(l => l.I.value));
+  const investedPriced = sum(priced.map(l => l.s.invested));
+  const pl = priced.length ? value - investedPriced : null;
+  const missing = groups.filter(g => !stockPrice(g.name)).length;
+
+  const table = groups.map(g => {
+    const p = stockPrice(g.name);
+    const gpl = p ? g.qty * p - g.invested : null;
+    return `<tr>
+      <td><b>${esc(g.name)}</b></td><td>${num2(g.qty)}</td><td>${inr(g.invested / g.qty, 2)}</td>
+      <td>${p ? inr(p, 2) : '—'}</td><td class="${plCls(gpl)}">${plText(gpl)}</td>
+    </tr>`;
+  }).join('');
+
+  const cards = lots.map(({ s, I }) => `
+    <button class="fd" data-stock="${esc(s.id)}">
+      <div class="fd-top">
+        <div class="row-main"><b>${esc(s.name)} · ${num2(s.qty)} shares</b><small>${fmtDate(s.date)} · ${inr(s.price, 2)}/share${s.note ? ' · ' + esc(s.note) : ''}</small></div>
+        <span class="pill ${I.pl == null ? '' : I.pl >= 0 ? 'open' : ''}">${I.pl == null ? 'No price' : I.pl >= 0 ? 'In profit' : 'In loss'}</span>
+      </div>
+      <div class="fd-bot">
+        <div><span>Invested</span><b>${inr(s.invested)}</b></div>
+        <div><span>Value now</span><b>${I.value == null ? '—' : inr(I.value)}</b></div>
+        <div><span>P&amp;L</span><b class="${plCls(I.pl)}">${plText(I.pl)}</b></div>
+      </div>
+    </button>`).join('');
+
+  return `
+    <section class="stats">
+      ${kpi('Holdings', String(groups.length), `${state.stocks.length} buy lot${state.stocks.length === 1 ? '' : 's'}`)}
+      ${kpi('Invested', inr(invested), 'Total cost')}
+      ${kpi('Value now', priced.length ? inr(value) : '—', missing && groups.length ? `${missing} stock${missing === 1 ? '' : 's'} without a price` : 'At your prices', priced.length ? 'pos' : '')}
+      ${kpi('Profit / loss', plText(pl), pl == null || !investedPriced ? ' ' : pct(pl / investedPriced), plCls(pl))}
+    </section>
+
+    ${groups.length ? `<section class="card">
+      <div class="card-head"><h2>By stock</h2><button class="ghost" data-act="stockPrices">Update prices</button></div>
+      <div class="scroll"><table class="tbl">
+        <thead><tr><th>Stock</th><th>Qty</th><th>Avg cost</th><th>Price</th><th>P&amp;L</th></tr></thead>
+        <tbody>${table}</tbody>
+      </table></div>
+    </section>` : ''}
+
+    <div class="toolrow">
+      <span class="muted" style="font-size:13px">Tap a lot to edit it</span>
+      <button class="primary" data-act="newStock">+ Add stock</button>
+    </div>
+    ${cards || '<div class="card empty">No stocks recorded yet.</div>'}
+    <p class="note">Live share prices are not fetched. Use Update prices to enter today's price for each stock and every lot is valued from it.</p>`;
+}
+
+function openStockDialog(s) {
+  const isNew = !s;
+  const d = s || { name: '', date: todayISO(), qty: '', price: '', invested: '', note: '' };
+  const manual = s && Math.round(s.qty * s.price) !== Math.round(s.invested) ? '1' : '';
+  const names = [...new Set(state.stocks.map(x => x.name))];
+  const body = `
+    <div class="fields">
+      <label>Stock name or symbol<input name="name" type="text" required maxlength="30" list="stockNames" placeholder="e.g. TCS" value="${esc(d.name)}"></label>
+      <datalist id="stockNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="inline" style="grid-template-columns:1fr 1fr">
+        <label>Buy date<input name="date" type="date" required value="${esc(d.date)}"></label>
+        <label>Quantity<input name="qty" type="number" inputmode="decimal" min="0.0001" step="any" required value="${esc(d.qty)}"></label>
+      </div>
+      <div class="inline" style="grid-template-columns:1fr 1fr">
+        <label>Buy price / share (₹)<input name="price" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(d.price)}"></label>
+        <label>Total invested (₹)<input name="invested" type="number" inputmode="decimal" min="0" step="0.01" data-manual="${manual}" value="${esc(d.invested)}"></label>
+      </div>
+      <div class="inline" style="grid-template-columns:1fr 1fr">
+        <label>Current price (₹, optional)<input name="current" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(s ? stockPrice(s.name) || '' : '')}"></label>
+        <label>Note<input name="note" type="text" maxlength="80" value="${esc(d.note || '')}"></label>
+      </div>
+    </div>
+    <div class="sheet-actions">
+      ${isNew ? '' : '<button type="button" class="danger" data-sheet-act="del">Delete</button>'}
+      <span class="grow"></span>
+      <button type="submit" class="primary">${isNew ? 'Add stock' : 'Save'}</button>
+    </div>`;
+  openSheet(isNew ? 'Add stock' : 'Stock lot', body, {
+    submit: f => saveStock(f, s ? s.id : null),
+    actions: { del: () => deleteStock(s.id) },
+    onInput: (f, e) => {
+      const n = e.target.name;
+      if (n === 'invested') { f.elements.invested.dataset.manual = '1'; return; }
+      if ((n === 'qty' || n === 'price') && f.elements.invested.dataset.manual !== '1') {
+        const t = Number(f.elements.qty.value) * Number(f.elements.price.value);
+        f.elements.invested.value = t > 0 ? Math.round(t * 100) / 100 : '';
+      }
+    },
+  });
+}
+function saveStock(form, id) {
+  const name = String(form.elements.name.value || '').trim();
+  const date = form.elements.date.value;
+  const qty = Number(form.elements.qty.value);
+  let price = Number(form.elements.price.value);
+  let invested = Number(form.elements.invested.value);
+  const current = Number(form.elements.current.value);
+  if (!name) { toast('Enter the stock name'); return false; }
+  if (!date) { toast('Pick the buy date'); return false; }
+  if (!(qty > 0)) { toast('Enter the quantity'); return false; }
+  if (!(invested > 0) && price > 0) invested = Math.round(qty * price * 100) / 100;
+  if (!(price > 0) && invested > 0) price = Math.round((invested / qty) * 100) / 100;
+  if (!(invested > 0)) { toast('Enter the buy price or the total invested'); return false; }
+  const rec = { id: id || 'T' + newId(), name, date, qty, price, invested, note: String(form.elements.note.value || '').trim() };
+  if (id) {
+    const i = state.stocks.findIndex(x => x.id === id);
+    if (i >= 0) state.stocks[i] = rec; else state.stocks.push(rec);
+  } else state.stocks.push(rec);
+  if (current > 0) state.stockPrices[symKey(name)] = current;
+  persist();
+  toast(id ? 'Stock updated' : 'Stock added');
+  render();
+  return true;
+}
+function deleteStock(id) {
+  if (!confirm('Delete this stock lot?')) return;
+  state.stocks = state.stocks.filter(x => x.id !== id);
+  persist();
+  closeSheet();
+  toast('Stock deleted');
+  render();
+}
+function openStockPricesDialog() {
+  const groups = stockGroups();
+  if (!groups.length) { toast('Add a stock first'); return; }
+  const body = `
+    <p class="note" style="margin:0">Enter today's price per share. Leave a box empty to remove its price.</p>
+    <div class="assets-grid">${groups.map(g => `
+      <label>${esc(g.name)}
+        <input type="number" inputmode="decimal" min="0" step="0.01" data-sym="${esc(g.key)}" value="${stockPrice(g.name) || ''}" placeholder="₹ per share">
+      </label>`).join('')}</div>
+    <div class="sheet-actions"><span class="grow"></span><button type="submit" class="primary">Save prices</button></div>`;
+  openSheet('Update prices', body, {
+    submit: f => {
+      f.querySelectorAll('input[data-sym]').forEach(inp => {
+        const v = Number(inp.value);
+        if (inp.value.trim() !== '' && v > 0) state.stockPrices[inp.dataset.sym] = v;
+        else delete state.stockPrices[inp.dataset.sym];
+      });
+      persist(); toast('Prices saved'); render(); return true;
+    },
+  });
+}
+
+/* ================================================================
+   Land: money invested, valued month by month to track growth
+   ================================================================ */
+const monthKeyNow = () => todayISO().slice(0, 7);
+const monthShort = (mk, withYear) => {
+  const [y, m] = mk.split('-').map(Number);
+  return withYear ? `${MON[m - 1]} ${String(y).slice(2)}` : MON[m - 1];
+};
+const monthLong = mk => { const [y, m] = mk.split('-').map(Number); return `${MON_LONG[m - 1]} ${y}`; };
+const nextMonth = mk => { const [y, m] = mk.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`; };
+
+function landStart(l) {
+  const vk = Object.keys(l.values || {}).sort();
+  return l.date ? l.date.slice(0, 7) : (vk[0] || null);
+}
+/* value in a month: the latest value recorded up to then, or the cost before any value exists */
+function landValueAt(l, mk) {
+  const keys = Object.keys(l.values || {}).filter(k => k <= mk).sort();
+  return keys.length ? l.values[keys[keys.length - 1]] : l.cost;
+}
+/* totals for every month; growth excludes money added by new purchases */
+function landSeries() {
+  const props = state.land.map(l => ({ l, start: landStart(l) })).filter(p => p.start);
+  if (!props.length) return [];
+  const keys = [];
+  props.forEach(p => { keys.push(p.start); Object.keys(p.l.values || {}).forEach(k => keys.push(k)); });
+  keys.sort();
+  const first = keys[0], last = keys[keys.length - 1];
+  const rows = [];
+  let prev = null;
+  for (let mk = first; mk <= last; mk = nextMonth(mk)) {
+    const live = props.filter(p => p.start <= mk);
+    const value = sum(live.map(p => landValueAt(p.l, mk)));
+    const invested = sum(live.map(p => p.l.cost));
+    const added = sum(props.filter(p => p.start === mk).map(p => p.l.cost));
+    const change = prev ? value - prev.value - added : 0;
+    const row = { mk, value, invested, added, change, pct: prev && prev.value > 0 ? change / prev.value : null };
+    rows.push(row);
+    prev = row;
+  }
+  return rows;
+}
+function landProp(l) {
+  const vk = Object.keys(l.values || {}).sort();
+  const value = vk.length ? l.values[vk[vk.length - 1]] : null;
+  const before = vk.length > 1 ? l.values[vk[vk.length - 2]] : l.cost;
+  return {
+    value, latestKey: vk[vk.length - 1] || null,
+    gain: value == null ? null : value - l.cost,
+    gainPct: value == null || !l.cost ? null : (value - l.cost) / l.cost,
+    last: value == null ? null : value - before,
+    lastPct: value == null || !before ? null : (value - before) / before,
+  };
+}
+const signedPct = v => (v == null ? '—' : (v >= 0 ? '+' : '−') + (Math.abs(v) * 100).toFixed(1) + '%');
+
+function viewLand() {
+  const rows = landSeries();
+  const cost = sum(state.land.map(l => l.cost));
+  const latest = rows[rows.length - 1];
+  const value = latest ? latest.value : 0;
+  const gain = latest ? value - cost : null;
+  const props = state.land.map(l => ({ l, P: landProp(l) })).sort((a, b) => b.l.cost - a.l.cost);
+  const nowKey = monthKeyNow();
+  const needsUpdate = state.land.length && !state.land.some(l => l.values && l.values[nowKey]);
+
+  const recent = rows.slice(-24);
+  const multiYear = recent.length && recent[0].mk.slice(0, 4) !== recent[recent.length - 1].mk.slice(0, 4);
+  const labels = recent.map(r => monthShort(r.mk, multiYear));
+  const growthVals = recent.map(r => (r.pct == null ? 0 : r.pct * 100));
+  const tableRows = rows.slice(-12).reverse().map(r => `
+    <tr><td>${monthShort(r.mk, true)}</td><td>${inr(r.value)}</td>
+    <td class="${r.change === 0 ? '' : r.change > 0 ? 'pos' : 'neg'}">${r.pct == null ? '—' : plText(r.change)}</td>
+    <td class="${r.pct == null || r.pct === 0 ? '' : r.pct > 0 ? 'pos' : 'neg'}">${signedPct(r.pct)}</td></tr>`).join('');
+
+  const cards = props.map(({ l, P }) => `
+    <button class="fd" data-land="${esc(l.id)}">
+      <div class="fd-top">
+        <div class="row-main"><b>${esc(l.name)}</b><small>${l.location ? esc(l.location) + ' · ' : ''}${l.date ? 'bought ' + fmtDate(l.date) : 'Purchase date not set'}${l.note ? ' · ' + esc(l.note) : ''}</small></div>
+        <span class="pill ${P.gain == null ? '' : P.gain >= 0 ? 'open' : ''}">${P.gain == null ? 'No value' : signedPct(P.gainPct)}</span>
+      </div>
+      <div class="fd-bot">
+        <div><span>Invested</span><b>${inr(l.cost)}</b></div>
+        <div><span>Value${P.latestKey ? ' · ' + monthShort(P.latestKey, true) : ''}</span><b>${P.value == null ? '—' : inr(P.value)}</b></div>
+        <div><span>Last change</span><b class="${plCls(P.last)}">${P.last == null ? '—' : signedPct(P.lastPct)}</b></div>
+      </div>
+    </button>`).join('');
+
+  return `
+    ${needsUpdate ? `<section class="card nudge">
+      <div class="card-head" style="margin:0"><div><h2 style="margin:0">Record ${MON_LONG[+nowKey.slice(5, 7) - 1]} values</h2><small>Update this month's value to keep the growth chart current.</small></div>
+      <button class="primary" data-act="landValues">Update</button></div>
+    </section>` : ''}
+
+    <section class="stats">
+      ${kpi('Invested', inr(cost), `${state.land.length} propert${state.land.length === 1 ? 'y' : 'ies'}`)}
+      ${kpi('Value now', latest ? inr(value) : '—', latest ? `As of ${monthLong(latest.mk)}` : 'No values yet', latest ? 'pos' : '')}
+      ${kpi('Total gain', plText(gain), gain == null || !cost ? ' ' : signedPct(gain / cost) + ' on cost', plCls(gain))}
+      ${kpi('Last month', latest && latest.pct != null ? signedPct(latest.pct) : '—', latest && latest.pct != null ? plText(latest.change) : 'Needs two months', latest && latest.pct != null ? plCls(latest.change) : '')}
+    </section>
+
+    ${rows.length ? `
+    <section class="card">
+      <div class="card-head"><h2>Land value by month</h2><span class="muted">${recent.length} month${recent.length === 1 ? '' : 's'}</span></div>
+      ${svgLine(labels, recent.map(r => r.value))}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Monthly growth</h2><span class="muted">% change</span></div>
+      ${recent.length > 1 ? svgSigned(labels, growthVals, { fmt: v => v.toFixed(1) + '%' }) : '<p class="muted">Record a second month to see growth.</p>'}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Month by month</h2><button class="link" data-act="landValues">Update values</button></div>
+      <div class="scroll"><table class="tbl">
+        <thead><tr><th>Month</th><th>Value</th><th>Change</th><th>Growth</th></tr></thead>
+        <tbody>${tableRows}</tbody>
+      </table></div>
+    </section>` : ''}
+
+    <div class="toolrow">
+      <span class="muted" style="font-size:13px">Tap a property to edit it</span>
+      <div class="btns"><button class="ghost" data-act="landValues">Update values</button><button class="primary" data-act="newLand">+ Add land</button></div>
+    </div>
+    ${cards || '<div class="card empty">No land added yet. Add a property with the amount you invested, then record its value each month.</div>'}
+    <p class="note">Growth is measured on value changes only, so a new purchase does not count as growth. A month with no new value keeps the previous one.</p>`;
+}
+
+function openLandDialog(l) {
+  const isNew = !l;
+  const d = l || { name: '', location: '', date: todayISO(), cost: '', note: '' };
+  const body = `
+    <div class="fields">
+      <label>Property name<input name="name" type="text" required maxlength="60" placeholder="e.g. Plot near highway" value="${esc(d.name)}"></label>
+      <label>Location (optional)<input name="location" type="text" maxlength="80" value="${esc(d.location || '')}"></label>
+      <div class="inline" style="grid-template-columns:1fr 1fr">
+        <label>Invested on<input name="date" type="date" value="${esc(d.date || '')}"></label>
+        <label>Amount invested (₹)<input name="cost" type="number" inputmode="decimal" min="1" step="1" required value="${esc(d.cost)}"></label>
+      </div>
+      <label>Value today (₹, optional)<input name="current" type="number" inputmode="decimal" min="0" step="1" placeholder="Records this month's value"></label>
+      <label>Note (optional)<input name="note" type="text" maxlength="120" value="${esc(d.note || '')}"></label>
+    </div>
+    <div class="sheet-actions">
+      ${isNew ? '' : '<button type="button" class="danger" data-sheet-act="del">Delete</button>'}
+      <span class="grow"></span>
+      <button type="submit" class="primary">${isNew ? 'Add land' : 'Save'}</button>
+    </div>`;
+  openSheet(isNew ? 'Add land' : 'Land', body, {
+    submit: f => saveLand(f, l ? l.id : null),
+    actions: { del: () => deleteLand(l.id) },
+  });
+}
+function saveLand(form, id) {
+  const name = String(form.elements.name.value || '').trim();
+  const cost = Number(form.elements.cost.value);
+  const current = Number(form.elements.current.value);
+  if (!name) { toast('Enter a property name'); return false; }
+  if (!(cost > 0)) { toast('Enter the amount invested'); return false; }
+  const old = id ? state.land.find(x => x.id === id) : null;
+  const rec = {
+    id: id || 'N' + newId(), name,
+    location: String(form.elements.location.value || '').trim(),
+    date: form.elements.date.value || '',
+    cost,
+    note: String(form.elements.note.value || '').trim(),
+    values: { ...(old ? old.values : {}) },
+  };
+  if (current > 0) rec.values[monthKeyNow()] = current;
+  if (id) {
+    const i = state.land.findIndex(x => x.id === id);
+    if (i >= 0) state.land[i] = rec; else state.land.push(rec);
+  } else state.land.push(rec);
+  persist();
+  toast(id ? 'Land updated' : 'Land added');
+  render();
+  return true;
+}
+function deleteLand(id) {
+  if (!confirm('Delete this property and its value history?')) return;
+  state.land = state.land.filter(x => x.id !== id);
+  persist();
+  closeSheet();
+  toast('Land deleted');
+  render();
+}
+
+/* one dialog to record every property's value for a month */
+function landValueInputs(mk) {
+  let carried = false;
+  const html = state.land.map(l => {
+    const exact = l.values && l.values[mk];
+    let v = exact;
+    if (v == null) {
+      const earlier = Object.keys(l.values || {}).filter(k => k < mk).sort();
+      if (earlier.length) { v = l.values[earlier[earlier.length - 1]]; carried = true; }
+    }
+    return `<label>${esc(l.name)}<input type="number" inputmode="decimal" min="0" step="1" data-land-id="${esc(l.id)}" value="${v != null ? v : ''}" placeholder="₹ value"></label>`;
+  }).join('');
+  return (carried ? '<p class="note" style="margin:0">Pre-filled from each property\'s last recorded value. Change what moved and save.</p>' : '') + `<div class="assets-grid">${html}</div>`;
+}
+function openLandValuesDialog() {
+  if (!state.land.length) { toast('Add a property first'); return; }
+  const body = `
+    <label>Month<input type="month" name="month" required value="${monthKeyNow()}"></label>
+    <div id="landInputs">${landValueInputs(monthKeyNow())}</div>
+    <div class="sheet-actions"><span class="grow"></span><button type="submit" class="primary">Save values</button></div>`;
+  openSheet('Record land values', body, {
+    submit: f => {
+      const mk = f.elements.month.value;
+      if (!mk) { toast('Pick a month'); return false; }
+      let n = 0;
+      f.querySelectorAll('input[data-land-id]').forEach(inp => {
+        const l = state.land.find(x => x.id === inp.dataset.landId);
+        if (!l) return;
+        l.values = l.values || {};
+        const v = Number(inp.value);
+        if (inp.value.trim() !== '' && v > 0) { l.values[mk] = v; n++; } else delete l.values[mk];
+      });
+      persist(); toast(n ? `${monthLong(mk)} values saved` : 'Values cleared'); render(); return true;
+    },
+    onChange: (f, e) => {
+      if (e.target.name === 'month' && e.target.value) f.querySelector('#landInputs').innerHTML = landValueInputs(e.target.value);
+    },
+  });
 }
 
 function viewSettings() {
@@ -1555,6 +2039,8 @@ function viewSettings() {
         <li><span>Gold loans</span><span>${state.loans.length}</span></li>
         <li><span>Fixed deposits</span><span>${state.fds.length}</span></li>
         <li><span>Gold holdings</span><span>${state.gold.length}</span></li>
+        <li><span>Stock lots</span><span>${state.stocks.length}</span></li>
+        <li><span>Land properties</span><span>${state.land.length}</span></li>
         <li><span>Balance snapshots</span><span>${Object.keys(state.assets).length}</span></li>
         <li><span>Stored on this device</span><span>${(bytes / 1024).toFixed(0)} KB</span></li>
       </ul>
@@ -1902,6 +2388,9 @@ function importFile(file) {
     if (s && !Array.isArray(s.fds)) s.fds = [];
     if (s && !Array.isArray(s.gold)) s.gold = [];
     if (s && !s.goldRate) s.goldRate = { rate24: null, premium: 0, updated: null };
+    if (s && !Array.isArray(s.stocks)) s.stocks = [];
+    if (s && !s.stockPrices) s.stockPrices = {};
+    if (s && !Array.isArray(s.land)) s.land = [];
     if (!s || !Array.isArray(s.tx) || !Array.isArray(s.loans) || !s.assets || !Array.isArray(s.assetNames)) {
       toast('That file is not a Cash Flow backup');
       return;
@@ -1931,6 +2420,10 @@ const ACTIONS = {
   newLoan: () => openLoanDialog(null),
   newFD: () => openFDDialog(null),
   newGold: () => openGoldDialog(null),
+  newStock: () => openStockDialog(null),
+  stockPrices: () => openStockPricesDialog(),
+  newLand: () => openLandDialog(null),
+  landValues: () => openLandValuesDialog(),
   goldRate: () => openGoldRateDialog(),
   dayEntry: () => openDayDialog(),
   downloadDaily,
@@ -1947,7 +2440,7 @@ const ACTIONS = {
 };
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-nav],[data-tx],[data-loan],[data-fd],[data-gold],[data-act],[data-set],[data-up],[data-year]');
+  const el = e.target.closest('[data-nav],[data-tx],[data-loan],[data-fd],[data-gold],[data-stock],[data-land],[data-act],[data-set],[data-up],[data-year]');
   if (!el) return;
   if (el.dataset.year) {
     ui.year = Math.min(2100, Math.max(2000, ui.year + Number(el.dataset.year)));
@@ -1964,6 +2457,16 @@ document.addEventListener('click', e => {
   if (el.dataset.gold) {
     const g = state.gold.find(x => x.id === el.dataset.gold);
     if (g) openGoldDialog(g);
+    return;
+  }
+  if (el.dataset.stock) {
+    const s = state.stocks.find(x => x.id === el.dataset.stock);
+    if (s) openStockDialog(s);
+    return;
+  }
+  if (el.dataset.land) {
+    const l = state.land.find(x => x.id === el.dataset.land);
+    if (l) openLandDialog(l);
     return;
   }
   if (el.dataset.tx) {

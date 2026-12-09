@@ -455,3 +455,9 @@ body[data-view="upload"] .fab,body[data-view="settings"] .fab,body[data-view="in
 
 h1{white-space:nowrap}
 @media (max-width:480px){h1{font-size:17px}}
+
+/* land & stocks */
+.nudge{border-color:rgba(184,245,203,.28);background:linear-gradient(135deg,rgba(126,232,168,.14),var(--card))}
+.nudge small{color:var(--muted)}
+.fd-note{display:block;margin-top:10px;color:var(--muted);font-size:12.5px}
+:root[data-theme="light"] .nudge{background:linear-gradient(135deg,rgba(15,143,90,.10),var(--card));border-color:rgba(15,143,90,.25)}
