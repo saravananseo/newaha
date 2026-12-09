@@ -478,6 +478,8 @@ function hbarsHTML(items, color) {
     </div>`).join('');
 }
 
+const kpiLink = (label, value, sub, cls, nav, tab) =>
+  `<button class="kpi tap" data-nav="${nav}"${tab ? ` data-invest="${tab}"` : ''}><span>${esc(label)}</span><strong class="${cls}">${value}</strong><small>${sub}</small></button>`;
 const kpi = (label, value, sub, cls = '') =>
   `<div class="kpi"><span>${esc(label)}</span><strong class="${cls}">${value}</strong><small>${esc(sub)}</small></div>`;
 
@@ -519,6 +521,33 @@ function viewDashboard() {
   if (fd.openCount) insights.push(`Open fixed deposits pay about <b>${inr(fd.monthlyOpen)}</b> a month.`);
 
   const mrows = monthData(y);
+
+  /* --- tiles under the hero --- */
+  const openFDs = state.fds.filter(f => !f.release);
+  const fdMonthly = sum(openFDs.map(f => f.capital * f.rate));
+  const fdEarned = sum(openFDs.map(f => fdInfo(f, y).interest));
+  const loanS = loanSummary();
+  const landRows = landSeries();
+  const landLast = landRows[landRows.length - 1];
+  const landPrev = landRows[landRows.length - 2];
+  let savedM = null;
+  const nowD = new Date();
+  if (/^\d+$/.test(ui.period)) savedM = Number(ui.period);
+  else if (y === nowD.getFullYear() && (mrows[nowD.getMonth()].inc || mrows[nowD.getMonth()].exp)) savedM = nowD.getMonth() + 1;
+  else { const withData = mrows.filter(r => r.inc || r.exp); if (withData.length) savedM = withData[withData.length - 1].m; }
+  const savedRow = savedM ? mrows[savedM - 1] : null;
+  const landSub = !landLast ? 'Add land in Invest'
+    : landPrev && landLast.pct != null
+      ? `<span class="${landLast.change >= 0 ? 'pos' : 'neg'}">${plText(landLast.change)} (${signedPct(landLast.pct)})</span> vs ${monthShort(landPrev.mk)}`
+      : `As of ${monthLong(landLast.mk)} · needs a second month to compare`;
+  const tiles = `
+    <section class="stats" aria-label="Investments and savings">
+      ${kpiLink('FD interest · open', inr(fdMonthly), `${openFDs.length} open · ${inr(fdEarned)} earned so far`, 'pos', 'invest', 'fds')}
+      ${kpiLink('Loan interest · open', inr(loanS.monthlyInterest), `${loanS.openCount} open · ${inr(loanS.accruedOpen)} accrued`, 'pos', 'invest', 'loans')}
+      ${kpiLink('Land value now', landLast ? inr(landLast.value) : '—', landSub, '', 'invest', 'land')}
+      ${kpiLink(savedRow ? `Saved · ${MON_LONG[savedM - 1]}` : 'Saved this month', savedRow ? inr(savedRow.net) : '—', savedRow ? `${savedRow.rate == null ? 'No income recorded' : pct(savedRow.rate, 0) + ' of income'}` : 'No entries yet', savedRow ? (savedRow.net >= 0 ? 'pos' : 'neg') : '', 'ledger', '')}
+    </section>
+`;
   const plVals = mrows.map(r => r.net);
   const rateVals = mrows.map(r => (r.rate == null ? 0 : r.rate * 100));
   const assetSeries = assetSeriesForYear(y);
@@ -547,6 +576,7 @@ function viewDashboard() {
       </div>
     </section>
     <p class="note" style="margin-top:-4px">Income, expenses and savings for ${esc(periodLabel().toLowerCase())}.</p>
+    ${tiles}
 
     <section class="card">
       <div class="card-head"><h2>Income vs expenses</h2><span class="muted">${y}</span></div>
@@ -597,16 +627,6 @@ function viewDashboard() {
     <section class="card">
       <div class="card-head"><h2>Income &amp; expense flow</h2><span class="muted">${esc(periodLabel())}</span></div>
       ${svgFlow(flowInc, flowExp, pInc, pExp)}
-    </section>
-
-    <section class="card">
-      <div class="card-head"><h2>Fixed deposits</h2><button class="link" data-nav="invest" data-invest="fds">View all</button></div>
-      <div class="stats" style="margin-bottom:0">
-        ${kpi('Open principal', inr(fd.principal), `${fd.openCount} open deposit${fd.openCount === 1 ? '' : 's'}`)}
-        ${kpi('Interest / month', inr(fd.monthlyOpen), 'From open deposits', 'pos')}
-        ${kpi(`Interest in ${y}`, inr(fd.interestYear), periodLabel(), 'pos')}
-        ${kpi('Interest to date', inr(fd.interestAll), 'All deposits', 'pos')}
-      </div>
     </section>
 
     <section class="card">

@@ -461,3 +461,9 @@ h1{white-space:nowrap}
 .nudge small{color:var(--muted)}
 .fd-note{display:block;margin-top:10px;color:var(--muted);font-size:12.5px}
 :root[data-theme="light"] .nudge{background:linear-gradient(135deg,rgba(15,143,90,.10),var(--card));border-color:rgba(15,143,90,.25)}
+
+/* tappable summary tiles */
+button.kpi{text-align:left;color:inherit;font:inherit;cursor:pointer;transition:transform .15s,border-color .15s}
+button.kpi:hover{border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+button.kpi:active{transform:scale(.98)}
+button.kpi small .pos{color:var(--pos)} button.kpi small .neg{color:var(--neg)}
