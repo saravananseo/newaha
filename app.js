@@ -561,6 +561,7 @@ function viewDashboard() {
 
   return `
     <div class="hscroll" role="group" aria-label="Period">${periodChips}</div>
+    ${installBanner()}
 
     <section class="hero">
       <div class="hero-top">
@@ -2082,10 +2083,7 @@ function viewSettings() {
       <button class="danger" data-act="reset">Restore original workbook data</button>
     </section>
 
-    <section class="card">
-      <h2>Install on your phone or computer</h2>
-      <p class="muted" style="margin:0">Open this page in Chrome, Edge or Safari, then choose <b>Install app</b> or <b>Add to Home Screen</b>. It then opens full-screen and works offline.</p>
-    </section>`;
+    ${installCardHTML()}`;
 }
 
 const VIEWS = { dashboard: viewDashboard, ledger: viewLedger, monthly: viewMonthly, assets: viewAssets, invest: viewInvest, upload: viewUpload, settings: viewSettings };
@@ -2431,6 +2429,67 @@ function resetData() {
   render();
 }
 
+
+/* ================================================================
+   Install helper
+   ================================================================ */
+let deferredInstall = null;
+const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  deferredInstall = e;
+  if (ui.view === 'settings' || ui.view === 'dashboard') render();
+});
+window.addEventListener('appinstalled', () => { deferredInstall = null; toast('App installed'); render(); });
+
+function installChecks() {
+  const secure = window.isSecureContext;
+  const sw = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  return { secure, sw, addr: `${location.protocol}//${location.host}` };
+}
+function installBanner() {
+  if (isStandalone() || ui.hideInstall) return '';
+  if (deferredInstall) {
+    return `<section class="card nudge"><div class="card-head" style="margin:0"><div><h2 style="margin:0">Install Cash Flow</h2><small>Open it like an app, full screen and offline.</small></div>
+      <div class="btns"><button class="primary" data-act="installApp">Install</button><button class="icon" data-act="dismissInstall" aria-label="Dismiss">×</button></div></div></section>`;
+  }
+  if (!window.isSecureContext) {
+    return `<section class="card nudge"><div class="card-head" style="margin:0"><div><h2 style="margin:0">Can't install from this address</h2><small>Installing needs an https:// link. See Settings for how.</small></div>
+      <div class="btns"><button class="ghost" data-nav="settings">How</button><button class="icon" data-act="dismissInstall" aria-label="Dismiss">×</button></div></div></section>`;
+  }
+  return '';
+}
+function installCardHTML() {
+  if (isStandalone()) {
+    return `<section class="card"><h2>Install</h2><p class="muted" style="margin:0">You are using the installed app. ✓</p></section>`;
+  }
+  const c = installChecks();
+  const row = (ok, label, detail) => `<li><span>${ok ? '✅' : '⚠️'} ${label}</span><span class="muted" style="font-weight:500">${detail}</span></li>`;
+  let steps;
+  if (!c.secure) {
+    steps = `<p style="margin:0 0 8px"><b>Why you cannot install it yet</b></p>
+      <p class="note" style="margin:0 0 8px">Phones only allow installing a web app from an <b>https://</b> link. You opened it from <b>${esc(c.addr)}</b>, which is not secure, so there is no Install option.</p>
+      <ol class="steps"><li>Put the app folder online on a free host such as GitHub Pages, Netlify or Cloudflare Pages.</li>
+      <li>Open the https:// link in Chrome (Android) or Safari (iPhone).</li>
+      <li>On that link, open Settings again (or watch for the Install banner on Home) and install from there.</li></ol>`;
+  } else if (isIOS()) {
+    steps = `<p style="margin:0 0 8px"><b>On iPhone or iPad</b></p>
+      <ol class="steps"><li>Open this page in <b>Safari</b> (not inside another app).</li><li>Tap the Share button.</li><li>Choose <b>Add to Home Screen</b>, then Add.</li></ol>`;
+  } else if (deferredInstall) {
+    steps = `<button class="primary" data-act="installApp">Install app</button>`;
+  } else {
+    steps = `<p style="margin:0 0 8px"><b>On Android (Chrome)</b></p>
+      <ol class="steps"><li>Tap the ⋮ menu.</li><li>Choose <b>Install app</b> or <b>Add to Home screen</b>.</li></ol>
+      <p class="note" style="margin:8px 0 0">If the option is missing, reload this page once so the offline files finish loading, then check the menu again.</p>`;
+  }
+  return `<section class="card"><h2>Install on your phone or computer</h2>
+    <ul class="kv" style="margin-bottom:12px">
+      ${row(c.secure, 'Secure https:// address', c.secure ? 'Yes' : 'No')}
+      ${row(c.sw, 'Offline files ready', c.sw ? 'Yes' : 'Not yet')}
+    </ul>${steps}</section>`;
+}
+
 /* ================================================================
    Event wiring (delegated)
    ================================================================ */
@@ -2439,6 +2498,14 @@ const ACTIONS = {
   more: () => { ui.ledgerLimit += 150; renderLedgerList(); },
   newLoan: () => openLoanDialog(null),
   newFD: () => openFDDialog(null),
+  installApp: async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    try { await deferredInstall.userChoice; } catch (e) { /* ignore */ }
+    deferredInstall = null;
+    render();
+  },
+  dismissInstall: () => { ui.hideInstall = true; render(); },
   newGold: () => openGoldDialog(null),
   newStock: () => openStockDialog(null),
   stockPrices: () => openStockPricesDialog(),

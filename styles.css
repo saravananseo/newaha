@@ -467,3 +467,6 @@ button.kpi{text-align:left;color:inherit;font:inherit;cursor:pointer;transition:
 button.kpi:hover{border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
 button.kpi:active{transform:scale(.98)}
 button.kpi small .pos{color:var(--pos)} button.kpi small .neg{color:var(--neg)}
+
+.steps{margin:0;padding-left:20px;display:grid;gap:5px;font-size:13.5px;color:var(--ink-2)}
+.kv li span:first-child{text-align:left}

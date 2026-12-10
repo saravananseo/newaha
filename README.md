@@ -29,3 +29,17 @@ Stored in this browser (localStorage). Export a backup from Settings now and the
 
 ## After changing any file
 Bump CACHE_VERSION in sw.js so installed copies update.
+
+## Installing on a phone (important)
+A web app can only be installed from an https:// link. Opening index.html from a file manager,
+from the zip, or from a plain http:// address will not offer Install.
+
+Free ways to get an https:// link:
+- GitHub Pages: create a repo, upload the files from this folder, then Settings > Pages > deploy from the main branch.
+  Your app opens at https://YOUR-NAME.github.io/REPO-NAME/
+- Netlify Drop: drag this folder onto https://app.netlify.com/drop
+- Cloudflare Pages: create a project and upload the folder.
+
+Then open that link on the phone:
+- Android (Chrome): menu > Install app, or use the Install button inside the app.
+- iPhone (Safari): Share > Add to Home Screen.
