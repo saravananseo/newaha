@@ -16,7 +16,7 @@ An installable, offline-capable web app. No build step.
 index.html, styles.css, app.js - the app
 data.js - starting data from Cash-Flow.xlsx and fd.xlsx
 xlsx.mini.min.js - SheetJS 0.18.5, used offline for Excel import
-sw.js, manifest.webmanifest, icons/ - install and offline support
+sw.js, manifest.json,  - install and offline support
 
 ## Run locally
     python3 -m http.server 8080   # then open http://localhost:8080
@@ -43,3 +43,9 @@ Free ways to get an https:// link:
 Then open that link on the phone:
 - Android (Chrome): menu > Install app, or use the Install button inside the app.
 - iPhone (Safari): Share > Add to Home Screen.
+
+### Upload checklist for GitHub Pages
+Upload ALL of these files to the top level of the site (no sub-folders needed):
+index.html, styles.css, app.js, data.js, xlsx.mini.min.js, sw.js, manifest.json,
+icon-192.png, icon-512.png, icon-maskable-512.png
+Open Settings in the app: the Install card lists any file your site is missing.

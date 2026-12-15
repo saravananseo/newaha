@@ -470,3 +470,50 @@ button.kpi small .pos{color:var(--pos)} button.kpi small .neg{color:var(--neg)}
 
 .steps{margin:0;padding-left:20px;display:grid;gap:5px;font-size:13.5px;color:var(--ink-2)}
 .kv li span:first-child{text-align:left}
+
+
+/* ===================== fully round shapes ===================== */
+.logo,.fab,.badge{border-radius:50%}
+.sw,.legend-inline i{border-radius:50%}
+.primary,.ghost,.danger,.more{border-radius:999px}
+input[type=date],input[type=number],input[type=text],input[type=month],input[type=search],select{border-radius:999px;padding-left:18px;padding-right:18px}
+.year select{padding-right:34px}
+.seg,.seg span{border-radius:999px}
+.mc i.star{border-radius:50%;transform:none;background:#fff;border:3px solid var(--accent)}
+
+/* tab bar: pill bar, selected item is a circle behind the icon */
+.tabbar{border-radius:999px;padding:6px 8px}
+.tabbar button{background:none;box-shadow:none;border-radius:20px;gap:2px;padding:2px 2px 4px;min-height:60px}
+.tabbar svg{width:20px;height:20px;padding:8px;box-sizing:content-box;border-radius:50%;transition:background .2s,box-shadow .2s}
+.tabbar button[aria-current=page]{background:none;box-shadow:none;color:var(--accent)}
+.tabbar button[aria-current=page] svg{background:linear-gradient(135deg,#d6ffe3,#7ee8a8);stroke:#06170f;box-shadow:0 8px 18px -8px rgba(126,232,168,.85)}
+:root[data-theme="light"] .tabbar button[aria-current=page]{background:none;box-shadow:none;color:var(--accent)}
+:root[data-theme="light"] .tabbar button[aria-current=page] svg{background:linear-gradient(135deg,#27b97a,#0f8f5a);stroke:#fff;box-shadow:0 8px 18px -8px rgba(15,143,90,.7)}
+.fab{bottom:calc(env(safe-area-inset-bottom,0px) + 96px)}
+.toast{bottom:calc(env(safe-area-inset-bottom,0px) + 106px)}
+
+/* FD interest receipts */
+.mc.act{cursor:pointer;padding:8px 0 3px;margin:-8px 0 -3px;border-radius:12px}
+.mc.act:active{background:var(--accent-soft)}
+.mc i.pending{border-color:#ffb86b;background:rgba(255,184,107,.16)}
+.pill.warn{background:rgba(255,184,107,.16);color:#ffb86b}
+.fd-top .row-end{gap:5px;align-items:flex-end}
+:root[data-theme="light"] .pill.warn{background:rgba(217,119,6,.12);color:#b45309}
+:root[data-theme="light"] .mc i.pending{border-color:#d97706;background:rgba(217,119,6,.14)}
+
+
+/* ===================== FD month dots with the letter inside ===================== */
+.fd-strip{grid-template-columns:repeat(12,1fr);gap:3px;margin-bottom:12px}
+.mc{display:flex;justify-content:center}
+.mc.act{padding:4px 0;margin:-4px 0;border-radius:12px}
+.mc i{display:grid;place-items:center;width:100%;max-width:26px;height:auto;aspect-ratio:1/1;border-radius:50%;box-sizing:border-box;
+  border:1.5px solid var(--line);background:rgba(255,255,255,.04);color:var(--muted);
+  font-style:normal;font-size:11px;font-weight:700;line-height:1;transform:none}
+.mc i.tick{background:rgba(126,232,168,.18);border-color:var(--accent);color:var(--accent)}
+.mc i.pending{background:rgba(255,184,107,.14);border-color:#ffb86b;color:#ffb86b}
+.mc i.star{background:var(--accent);border-color:var(--accent);color:#06170f}
+.mc em{display:none}
+:root[data-theme="light"] .mc i{background:rgba(12,60,35,.04);border-color:rgba(12,60,35,.14);color:#6b8577}
+:root[data-theme="light"] .mc i.tick{background:rgba(15,143,90,.12);border-color:#0f8f5a;color:#0b6b43}
+:root[data-theme="light"] .mc i.pending{background:rgba(217,119,6,.12);border-color:#d97706;color:#b45309}
+:root[data-theme="light"] .mc i.star{background:#0f8f5a;border-color:#0f8f5a;color:#fff}
