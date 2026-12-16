@@ -538,7 +538,10 @@ function viewDashboard() {
   if (active.length) insights.push(`Average monthly spend across ${active.length} active month${active.length > 1 ? 's' : ''}: <b>${inr(avgExp)}</b>.`);
   if (expCats.length && pExp) insights.push(`Biggest expense is <b>${esc(expCats[0].label)}</b>, ${pct(expCats[0].value / pExp, 0)} of spending.`);
   if (best) insights.push(`Best savings month: <b>${MON_LONG[best.m - 1]}</b> with ${inr(best.net)} saved.`);
-  if (nwChange != null) insights.push(`Net worth is ${nwChange >= 0 ? 'up' : 'down'} <b>${inr(Math.abs(nwChange))}</b> since ${fmtDate(keys[0] + '-01')}.`);
+  if (nwChange != null) {
+    const up = nwChange >= 0;
+    insights.push(`<div>Net worth is ${up ? 'up' : 'down'} <b>${inr(Math.abs(nwChange))}</b> since ${fmtDate(keys[0] + '-01')}.<br><span class="${up ? 'pos' : 'neg'}" style="font-weight:650">${up ? '▲' : '▼'} ${nwStart ? pct(Math.abs(nwChange / nwStart), 1) : '—'}</span> <span class="muted">${up ? 'growth' : 'decline'} on ${MON[+keys[0].slice(5, 7) - 1]} balance</span></div>`);
+  }
   if (ls.openCount) insights.push(`Open gold loans earn about <b>${inr(ls.monthlyInterest)}</b> a month in interest.`);
   if (fd.openCount) insights.push(`Open fixed deposits pay about <b>${inr(fd.monthlyOpen)}</b> a month.`);
 
@@ -655,7 +658,7 @@ function viewDashboard() {
 
     <section class="card">
       <h2>Insights</h2>
-      ${insights.length ? `<ul class="insights">${insights.map(i => `<li>${i}</li>`).join('')}</ul>` : '<p class="muted">Add a few transactions to see insights.</p>'}
+      ${insights.length ? `<ul class="insights">${insights.map(i => `<li><div>${i}</div></li>`).join('')}</ul>` : '<p class="muted">Add a few transactions to see insights.</p>'}
     </section>
 
     <section class="card">
@@ -843,7 +846,7 @@ function viewLoans() {
     <section class="stats">
       ${kpi('Open loans', String(s.openCount), `${inr(s.openCapital)} lent out`)}
       ${kpi('Interest / month', inr(s.monthlyInterest), 'From open loans', 'pos')}
-      ${kpi('Accrued on open', inr(s.accruedOpen), 'Up to today', 'pos')}
+      ${kpi('Accrued on open', inr(s.accruedOpen), `${s.openCapital ? pct(s.accruedOpen / s.openCapital, 2) : '0%'} of open capital · up to today`, 'pos')}
       ${kpi('Realised interest', inr(s.realised), `${s.closedCount} closed loan${s.closedCount === 1 ? '' : 's'}`, 'pos')}
     </section>
     <div class="toolbar">
