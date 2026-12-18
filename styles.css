@@ -565,3 +565,18 @@ details[open] .chev{transform:rotate(180deg)}
 .tl small{color:var(--muted);display:block}
 .tl b{display:block;margin:1px 0 2px}
 .tl p{margin:0;font-size:13.5px;color:var(--ink-2);line-height:1.45}
+
+
+/* ===================== retirement ===================== */
+.inline3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.inline3 label,.fields .inline label{display:grid;gap:6px;color:var(--muted);font-size:12px;font-weight:550}
+.chkgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}
+.chkgrid .check{margin:0}
+.tbl td.cv{font-weight:700}
+.tbl td.cv.good{color:var(--pos)}
+.tbl td.cv.mid{color:#ffb86b}
+.tbl td.cv.bad{color:var(--neg)}
+.tbl tr.sel td{background:var(--accent-soft)}
+:root[data-theme="light"] .tbl td.cv.mid{color:#b45309}
+.preview b.neg{color:var(--neg)} .preview b.pos{color:var(--pos)}
+.risk.ok{background:var(--pos-soft)}

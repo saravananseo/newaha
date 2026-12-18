@@ -186,6 +186,7 @@ function seedState() {
     stocks: [],
     stockPrices: {},
     land: [],
+    retire: null,
   };
 }
 function loadState() {
@@ -327,7 +328,7 @@ function svgLine(labels, values, { h = 200 } = {}) {
   const last = pts[pts.length - 1][0], first = pts[0][0];
   const area = `${path} L${x(last).toFixed(1)},${pt + ph} L${x(first).toFixed(1)},${pt + ph} Z`;
   out += `<path d="${area}" fill="url(#lineFill)"/><path d="${path}" class="line"/>`;
-  pts.forEach(p => {
+  if (pts.length <= 20) pts.forEach(p => {
     out += `<circle class="dotc" cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="4"><title>${esc(labels[p[0]])}: ${inr(p[1])}</title></circle>`;
   });
   labels.forEach((l, i) => {
@@ -605,6 +606,7 @@ function viewDashboard() {
     <p class="note" style="margin-top:-4px">Income, expenses and savings for ${esc(periodLabel().toLowerCase())}.</p>
     ${tiles}
     ${growthBanner()}
+    ${retireBanner()}
 
     <section class="card">
       <div class="card-head"><h2>Income vs expenses</h2><span class="muted">${y}</span></div>
@@ -2350,7 +2352,265 @@ function viewGrowth() {
       <div class="f-body"><ul>${N.sources.map(s2 => `<li><a href="${esc(s2.url)}" target="_blank" rel="noopener">${esc(s2.name)}</a></li>`).join('')}</ul></div>
     </details>` : '';
 
-  return `${back}${headline}${yearly}${assets}${riskHTML}${factors}${timeline}${sources}`;
+  return `${back}${headline}${retireBanner()}${yearly}${assets}${riskHTML}${factors}${timeline}${sources}`;
+}
+
+/* ================================================================
+   Retirement planner
+   ================================================================ */
+const RET_DEFAULT = { age: 40, retireAge: 60, lifeAge: 90, monthlySpend: null, spendPct: 100, otherIncome: 0, inflation: 6, retPre: 10, retPost: 7, stepUp: 5, monthlySave: null, include: null };
+
+function dataYear() {
+  const ys = state.tx.map(t => +t.date.slice(0, 4));
+  return ys.length ? (ys.includes(ui.year) ? ui.year : Math.max(...ys)) : ui.year;
+}
+function avgMonthlySaving(year) {
+  const rows = monthData(year).filter(r => r.inc || r.exp);
+  return rows.length ? Math.max(0, sum(rows.map(r => r.net)) / rows.length) : 0;
+}
+/* the saved plan, with blanks filled from your own spending and saving */
+function retireParams() {
+  const r = state.retire;
+  if (!r) return null;
+  const y = dataYear();
+  const include = r.include || state.assetNames.filter(n => n !== 'NPA');
+  return { ...RET_DEFAULT, ...r, include,
+    monthlySpend: r.monthlySpend != null ? r.monthlySpend : avgMonthlySpend(y),
+    monthlySave: r.monthlySave != null ? r.monthlySave : avgMonthlySaving(y) };
+}
+function retireCorpus(p) {
+  const keys = assetKeys();
+  const latest = keys.length ? state.assets[keys[keys.length - 1]] : {};
+  return sum(p.include.map(n => latest[n] || 0));
+}
+/* corpus needed at the retirement age, and what your savings are projected to reach */
+function retirePlan(p, corpus, retireAge = p.retireAge) {
+  const n = retireAge - p.age, m = p.lifeAge - retireAge;
+  const i = p.inflation / 100, rpre = p.retPre / 100, rpost = p.retPost / 100, s = p.stepUp / 100;
+  const need0 = Math.max(0, p.monthlySpend * 12 * (p.spendPct / 100) - p.otherIncome * 12);
+  const En = need0 * Math.pow(1 + i, n);
+  const q = (1 + i) / (1 + rpost);
+  const needed = m <= 0 ? 0 : Math.abs(q - 1) < 1e-9 ? En * m : (En * (1 - Math.pow(q, m))) / (1 - q);
+  let factor = 0;
+  for (let t = 1; t <= n; t++) factor += Math.pow(1 + s, t - 1) * Math.pow(1 + rpre, n - t);
+  const projected = corpus * Math.pow(1 + rpre, n) + p.monthlySave * 12 * factor;
+  return { n, m, need0, En, needed, projected, gap: needed - projected, factor, coverage: needed > 0 ? projected / needed : Infinity, wr: projected > 0 ? En / projected : null };
+}
+function earliestRetireAge(p, corpus) {
+  for (let a = p.age; a < p.lifeAge; a++) if (retirePlan(p, corpus, a).coverage >= 1) return a;
+  return null;
+}
+function requiredReturn(p, corpus) {
+  const target = retirePlan(p, corpus).needed;
+  const at = r => retirePlan({ ...p, retPre: r * 100 }, corpus).projected;
+  if (at(0) >= target) return 0;
+  if (at(0.4) < target) return null;
+  let lo = 0, hi = 0.4;
+  for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (at(mid) >= target) hi = mid; else lo = mid; }
+  return hi;
+}
+/* year-by-year balance until the planning age */
+function retireSim(p, corpus) {
+  const i = p.inflation / 100, rpre = p.retPre / 100, rpost = p.retPost / 100, s = p.stepUp / 100;
+  const En = retirePlan(p, corpus).En;
+  const pts = [{ age: p.age, v: corpus }];
+  let v = corpus, depleted = null;
+  for (let a = p.age; a < p.lifeAge; a++) {
+    if (a < p.retireAge) v = v * (1 + rpre) + p.monthlySave * 12 * Math.pow(1 + s, a - p.age);
+    else {
+      v -= En * Math.pow(1 + i, a - p.retireAge);
+      if (v < 0) { if (depleted == null) depleted = a; v = 0; }
+      v *= 1 + rpost;
+    }
+    pts.push({ age: a + 1, v });
+  }
+  return { pts, depleted };
+}
+function assetValuePts() {
+  const { rows } = nwYearRows();
+  const cur = rows[rows.length - 1];
+  if (!cur) return null;
+  const saved = sum(monthData(cur.year).filter(m => { const mk = `${cur.year}-${pad(m.m)}`; return mk > cur.startKey && mk <= cur.endKey; }).map(m => m.net));
+  return { year: cur.year, pts: (cur.g - saved / cur.start) * 100, months: cur.months };
+}
+
+function retireBanner() {
+  const p = retireParams();
+  if (!p) return `<button class="banner" data-nav="retire"><span class="b-ic">🏖️</span><span class="b-main"><b>Plan your retirement</b><small>Add your age and goals to see how much you need and the earliest age you could retire.</small></span><span class="b-go">›</span></button>`;
+  const c = retireCorpus(p), pl = retirePlan(p, c);
+  const ok = pl.coverage >= 1;
+  return `<button class="banner" data-nav="retire"><span class="b-ic">🏖️</span><span class="b-main"><b>${ok ? `On track to retire at ${p.retireAge}` : `Retirement gap at ${p.retireAge}`}</b><small>Need ${short(pl.needed)} · projected ${short(pl.projected)} (${pl.coverage === Infinity ? '∞' : pct(pl.coverage, 0)}). Tap for the full plan.</small></span><span class="b-go">›</span></button>`;
+}
+
+function viewRetire() {
+  const back = '<button class="link" data-nav="growth" style="margin:0 0 8px">‹ Growth</button>';
+  const p = retireParams();
+  if (!p) {
+    return `${back}
+      <section class="card dbl">
+        <div class="dbl-big" style="font-size:54px">🏖️</div>
+        <h2 style="margin:8px 0 6px;font-size:18px">Plan your retirement</h2>
+        <p class="note" style="margin:0 0 14px;text-align:left">Enter your age, when you would like to stop working and what you spend. The planner uses your own balances, savings and spending, and shows how much you need, whether you are on track, the earliest age you could retire, and what happens if returns or inflation differ.</p>
+        <button class="primary" data-act="retireSetup">Set up my plan</button>
+      </section>`;
+  }
+  const corpus = retireCorpus(p);
+  const pl = retirePlan(p, corpus);
+  const sim = retireSim(p, corpus);
+  const early = earliestRetireAge(p, corpus);
+  const reqRet = pl.gap > 0 ? requiredReturn(p, corpus) : null;
+  const extra = pl.gap > 0 && pl.factor > 0 ? pl.gap / (12 * pl.factor) : 0;
+  const ok = pl.coverage >= 1;
+  const noNeed = pl.needed <= 0;
+
+  /* status */
+  const status = `
+    <section class="card dbl">
+      <span class="pill ${ok ? 'open' : 'warn'}">${noNeed ? 'Set your spending' : ok ? 'On track' : 'Shortfall'}</span>
+      <div class="dbl-big" style="color:${ok ? 'var(--accent)' : '#ffb86b'}">${noNeed ? '—' : pct(pl.coverage, 0)}</div>
+      <div class="dbl-lbl">${noNeed ? 'Add your monthly spending in the plan' : `of the money you need at age ${p.retireAge}`}</div>
+      <div class="preview" style="margin-top:14px;text-align:left">
+        <div><span>Needed at ${p.retireAge}</span><b>${short(pl.needed)}</b></div>
+        <div><span>Projected</span><b>${short(pl.projected)}</b></div>
+        <div><span>${pl.gap > 0 ? 'Shortfall' : 'Surplus'}</span><b class="${pl.gap > 0 ? 'neg' : 'pos'}">${short(Math.abs(pl.gap))}</b></div>
+      </div>
+      <div class="risk ${early == null || early > p.retireAge ? 'warn' : 'ok'}" style="margin:14px 0 0;text-align:left"><span>${early == null || early > p.retireAge ? '⚠️' : '✅'}</span><div>${
+        early == null ? `On these numbers your money would not last to age ${p.lifeAge} at any retirement age.`
+        : early <= p.age ? `You could already retire now (age ${p.age}) on these assumptions.`
+        : `Earliest age you could retire: <b>${early}</b>${early < p.retireAge ? `, ${p.retireAge - early} year${p.retireAge - early === 1 ? '' : 's'} before your target.` : early === p.retireAge ? ', your target age.' : `, ${early - p.retireAge} year${early - p.retireAge === 1 ? '' : 's'} after your target.`}`}</div></div>
+      ${pl.gap > 0 ? `<div class="risk warn" style="margin:8px 0 0;text-align:left"><span>🎯</span><div>To close the gap, any one of: save about <b>${inr(extra)}</b> more a month${early != null && early > p.retireAge ? `, retire at <b>${early}</b>` : ''}${reqRet != null ? `, or earn about <b>${(reqRet * 100).toFixed(1)}%</b> a year before retirement` : ''}.</div></div>` : ''}
+    </section>`;
+
+  /* chart */
+  const labels = sim.pts.map(x => (x.age % 5 === 0 || x.age === p.age || x.age === p.lifeAge ? String(x.age) : ''));
+  const chart = `
+    <section class="card">
+      <div class="card-head"><h2>Your money by age</h2><span class="muted">${p.age} → ${p.lifeAge}</span></div>
+      ${svgLine(labels, sim.pts.map(x => x.v))}
+      <p class="note" style="margin:10px 0 0">It grows until you retire at ${p.retireAge}, then you draw ${inr(pl.En / 12)} a month (rising with inflation). ${sim.depleted != null ? `<b class="neg">The money runs out around age ${sim.depleted}.</b>` : `It lasts beyond age ${p.lifeAge}${sim.pts[sim.pts.length - 1].v > 0 ? `, leaving about ${short(sim.pts[sim.pts.length - 1].v)}` : ''}.`}</p>
+    </section>`;
+
+  /* how it is built */
+  const keys = assetKeys();
+  const kv = (a, b) => `<li><span>${a}</span><span>${b}</span></li>`;
+  const how = `
+    <section class="card">
+      <div class="card-head"><h2>How this plan is built</h2><button class="ghost" data-act="retireSetup">Edit plan</button></div>
+      <ul class="kv" style="margin:0">
+        ${kv('Years to retirement', `${pl.n} (age ${p.age} → ${p.retireAge})`)}
+        ${kv('Years in retirement', `${pl.m} (to age ${p.lifeAge})`)}
+        ${kv('Spending today', `${inr(p.monthlySpend)} a month${state.retire.monthlySpend == null ? ' (from your data)' : ''}`)}
+        ${kv('Needed from savings today', `${inr(pl.need0 / 12)} a month`)}
+        ${kv(`Same, at age ${p.retireAge}`, `${inr(pl.En / 12)} a month`)}
+        ${kv('Counted today', `${inr(corpus)} (${p.include.length} assets)`)}
+        ${kv('Saving now', `${inr(p.monthlySave)} a month${state.retire.monthlySave == null ? ' (from your data)' : ''}, rising ${p.stepUp}% a year`)}
+        ${kv('Assumptions', `${p.inflation}% inflation · ${p.retPre}% return before · ${p.retPost}% after`)}
+        ${kv('First-year withdrawal', pl.wr == null ? '—' : `${(pl.wr * 100).toFixed(1)}% of your corpus`)}
+      </ul>
+      <p class="note" style="margin:10px 0 0">A first-year withdrawal of about 3–4% of the corpus is the usual comfort range. Planners often use a lower figure in India because of higher inflation.</p>
+    </section>`;
+
+  /* what-if grid */
+  const dI = [-1, 0, 1], dR = [-2, 0, 2];
+  const cell = v => `<td class="cv ${v >= 1 ? 'good' : v >= 0.8 ? 'mid' : 'bad'}">${v === Infinity ? '∞' : pct(v, 0)}</td>`;
+  const grid = `
+    <section class="card">
+      <div class="card-head"><h2>What if returns or inflation differ?</h2></div>
+      <div class="scroll"><table class="tbl">
+        <thead><tr><th>Inflation ↓ · Return →</th>${dR.map(d => `<th>${p.retPre + d}%</th>`).join('')}</tr></thead>
+        <tbody>${dI.map(di => `<tr><td>${p.inflation + di}%</td>${dR.map(dr => cell(retirePlan({ ...p, inflation: p.inflation + di, retPre: p.retPre + dr }, corpus).coverage)).join('')}</tr>`).join('')}</tbody>
+      </table></div>
+      <p class="note" style="margin:10px 0 0">Each cell shows how much of the money you need your plan reaches. Green is 100% or more, amber 80–100%, red below 80%. Return is the yearly return before retirement.</p>
+    </section>`;
+
+  /* retire at other ages */
+  const offs = [-5, -2, 0, 2, 5].map(d => p.retireAge + d).filter(a => a >= p.age && a < p.lifeAge);
+  const ages = `
+    <section class="card">
+      <div class="card-head"><h2>If you retire earlier or later</h2></div>
+      <div class="scroll"><table class="tbl">
+        <thead><tr><th>Age</th><th>Needed</th><th>Projected</th><th>Covered</th></tr></thead>
+        <tbody>${offs.map(a => { const x = retirePlan(p, corpus, a); return `<tr${a === p.retireAge ? ' class="sel"' : ''}><td>${a}${a === p.retireAge ? '<br><small>your plan</small>' : ''}</td><td>${short(x.needed)}</td><td>${short(x.projected)}</td>${cell(x.coverage)}</tr>`; }).join('')}</tbody>
+      </table></div>
+    </section>`;
+
+  /* context and caveats */
+  const av = assetValuePts();
+  const guide = `
+    <section class="card">
+      <div class="card-head"><h2>Reality checks</h2></div>
+      ${av ? `<div class="risk"><span>📈</span><div>Your assets changed in value by about <b>${av.pts.toFixed(1)}%</b> over ${av.months} months of ${av.year}, before counting what you saved. Compare that with the ${p.retPre}% before-retirement return this plan assumes.</div></div>` : ''}
+      <div class="risk"><span>🧾</span><div>India's retail inflation was <b>${(window.NOTES && window.NOTES.cpi) || 6}%</b> in late 2026. Spending that doubles every 12 years or so is why the plan inflates your expenses.</div></div>
+      <div class="risk"><span>🏦</span><div>Bank FDs pay about 6.6–8.25% right now, so a ${p.retPost}% return after retirement is roughly a deposit-like, low-risk outcome.</div></div>
+      <div class="risk"><span>📉</span><div>Markets fell 8–10% in the first half of 2026 before recovering. If that happens just after you retire, withdrawing from a falling portfolio hurts most. Many people keep two to three years of spending in deposits or liquid funds at that point.</div></div>
+      <div class="risk"><span>⚠️</span><div>Not included: income tax, health costs and insurance, one-off goals (a home, a wedding, education), and any loan repayments. Land is counted in full if ticked in your plan, but it can be slow to sell.</div></div>
+      <p class="note" style="margin:10px 0 0">The plan is a what-if tool built on assumptions you set, not a forecast or financial advice. Revisit it each year when new balances come in.</p>
+    </section>`;
+
+  return `${back}${status}${chart}${how}${grid}${ages}${guide}`;
+}
+
+function openRetireDialog() {
+  const cur = state.retire ? { ...RET_DEFAULT, ...state.retire } : { ...RET_DEFAULT };
+  const y = dataYear();
+  const autoSpend = Math.round(avgMonthlySpend(y)), autoSave = Math.round(avgMonthlySaving(y));
+  const include = cur.include || state.assetNames.filter(n => n !== 'NPA');
+  const av = assetValuePts();
+  const num = (name, label, val, attrs = '') => `<label>${label}<input name="${name}" type="number" inputmode="decimal" step="any" ${attrs} value="${val == null ? '' : esc(val)}"></label>`;
+  const body = `
+    <div class="fields">
+      <div class="inline3">
+        ${num('age', 'Your age', cur.age, 'min="18" max="90" required')}
+        ${num('retireAge', 'Retire at', cur.retireAge, 'min="18" max="100" required')}
+        ${num('lifeAge', 'Plan until', cur.lifeAge, 'min="40" max="110" required')}
+      </div>
+      <div class="inline" style="grid-template-columns:1fr 1fr">
+        ${num('monthlySpend', 'Spending a month today (₹)', cur.monthlySpend, `min="0" placeholder="Auto ${autoSpend.toLocaleString('en-IN')}"`)}
+        ${num('spendPct', 'Spending in retirement (% of today)', cur.spendPct, 'min="10" max="300" required')}
+      </div>
+      <div class="inline" style="grid-template-columns:1fr 1fr">
+        ${num('otherIncome', 'Other income in retirement (₹ a month, today)', cur.otherIncome, 'min="0"')}
+        ${num('monthlySave', 'Saving a month now (₹)', cur.monthlySave, `min="0" placeholder="Auto ${autoSave.toLocaleString('en-IN')}"`)}
+      </div>
+      <div class="inline3">
+        ${num('inflation', 'Inflation %', cur.inflation, 'min="0" max="20" required')}
+        ${num('retPre', 'Return before %', cur.retPre, 'min="0" max="30" required')}
+        ${num('retPost', 'Return after %', cur.retPost, 'min="0" max="30" required')}
+      </div>
+      ${num('stepUp', 'Increase your saving each year by (%)', cur.stepUp, 'min="0" max="30" required')}
+      <p class="note" style="margin:0">Leave spending or saving blank to use your own averages from the app (₹${autoSpend.toLocaleString('en-IN')} spent and ₹${autoSave.toLocaleString('en-IN')} saved a month in ${y}).${av ? ` Your assets grew about ${av.pts.toFixed(1)}% in value in ${av.year}, before saving.` : ''}</p>
+      <div>
+        <div class="sub" style="margin:0 0 8px">Count these toward retirement</div>
+        <div class="chkgrid">${state.assetNames.map(n => `<label class="check"><input type="checkbox" data-inc="${esc(n)}" ${include.includes(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div>
+      </div>
+    </div>
+    <div class="sheet-actions">
+      ${state.retire ? '<button type="button" class="danger" data-sheet-act="reset">Remove plan</button>' : ''}
+      <span class="grow"></span>
+      <button type="submit" class="primary">${state.retire ? 'Save plan' : 'Create plan'}</button>
+    </div>`;
+  openSheet('Retirement plan', body, {
+    submit: f => {
+      const g = n => f.elements[n].value.trim();
+      const n = k => Number(g(k));
+      const age = n('age'), retireAge = n('retireAge'), lifeAge = n('lifeAge');
+      if (!(age >= 18 && age <= 90)) { toast('Enter your current age'); return false; }
+      if (!(retireAge >= age)) { toast('Retirement age cannot be below your age'); return false; }
+      if (!(lifeAge > retireAge)) { toast('Plan until an age after retirement'); return false; }
+      const inc = [...f.querySelectorAll('input[data-inc]')].filter(i => i.checked).map(i => i.dataset.inc);
+      if (!inc.length) { toast('Tick at least one asset'); return false; }
+      state.retire = {
+        age, retireAge, lifeAge,
+        monthlySpend: g('monthlySpend') === '' ? null : n('monthlySpend'),
+        spendPct: n('spendPct') || 100, otherIncome: n('otherIncome') || 0,
+        monthlySave: g('monthlySave') === '' ? null : n('monthlySave'),
+        inflation: n('inflation'), retPre: n('retPre'), retPost: n('retPost'), stepUp: n('stepUp') || 0,
+        include: inc,
+      };
+      persist(); toast('Retirement plan saved'); render(); return true;
+    },
+    actions: { reset: () => { if (!confirm('Remove your retirement plan?')) return; state.retire = null; persist(); closeSheet(); toast('Plan removed'); render(); } },
+  });
 }
 
 function viewSettings() {
@@ -2391,7 +2651,7 @@ function viewSettings() {
     ${installCardHTML()}`;
 }
 
-const VIEWS = { dashboard: viewDashboard, ledger: viewLedger, monthly: viewMonthly, assets: viewAssets, invest: viewInvest, upload: viewUpload, growth: viewGrowth, settings: viewSettings };
+const VIEWS = { dashboard: viewDashboard, ledger: viewLedger, monthly: viewMonthly, assets: viewAssets, invest: viewInvest, upload: viewUpload, growth: viewGrowth, retire: viewRetire, settings: viewSettings };
 const TITLES = {
   dashboard: ['Cash Flow', 'Your money at a glance'],
   ledger: ['Daily', 'Every income and expense'],
@@ -2400,6 +2660,7 @@ const TITLES = {
   invest: ['Invest', 'Deposits, gold and loans'],
   upload: ['Upload', 'Bulk import from Excel'],
   growth: ['Growth', 'Doubling time, returns and outlook'],
+  retire: ['Retirement', 'How much you need and when'],
   settings: ['Settings', 'Data and backup'],
 };
 
@@ -2414,7 +2675,7 @@ function renderHeader() {
 }
 function updateTabs() {
   document.querySelectorAll('.tabbar [data-nav]').forEach(b => {
-    if (b.dataset.nav === (ui.view === 'growth' ? 'assets' : ui.view)) b.setAttribute('aria-current', 'page');
+    if (b.dataset.nav === (['growth', 'retire'].includes(ui.view) ? 'assets' : ui.view)) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
 }
@@ -2838,6 +3099,7 @@ const ACTIONS = {
   newStock: () => openStockDialog(null),
   stockPrices: () => openStockPricesDialog(),
   newLand: () => openLandDialog(null),
+  retireSetup: () => openRetireDialog(),
   landValues: () => openLandValuesDialog(),
   goldRate: () => openGoldRateDialog(),
   dayEntry: () => openDayDialog(),

@@ -8,6 +8,7 @@ An installable, offline-capable web app. No build step.
 - Daily: every entry, filters, whole-day entry, CSV download
 - Monthly: month picker, day-by-day chart, breakdowns, year-at-a-glance table
 - Growth (banner on Home and Portfolio): net-worth doubling time, year-by-year growth and projection, growth by asset, risk checks, and dated research notes on 2026 drivers and the 2027 outlook (edit window.NOTES at the end of data.js)
+- Retirement (banner on Home and Growth): corpus needed, on-track check, earliest retirement age, what-if grid, money-by-age chart
 - Portfolio: balances, allocation, holdings, balance trend, record month-end balances
 - Invest: Fixed deposits, Gold (24K rate setting), Stocks (lots + price list), Land (monthly value growth), Gold loans
 - Upload: bulk import from .xlsx / .csv (Daily, Portfolio, FDs, Gold loans, Gold, Stocks, Land)
