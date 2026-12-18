@@ -604,6 +604,7 @@ function viewDashboard() {
     </section>
     <p class="note" style="margin-top:-4px">Income, expenses and savings for ${esc(periodLabel().toLowerCase())}.</p>
     ${tiles}
+    ${growthBanner()}
 
     <section class="card">
       <div class="card-head"><h2>Income vs expenses</h2><span class="muted">${y}</span></div>
@@ -765,6 +766,7 @@ function viewAssets() {
   const values = keys.map(k => rowTotal(state.assets[k]));
 
   return `
+    ${growthBanner()}
     <section class="kpis" style="grid-template-columns:1fr">
       ${kpi('Net worth', inr(total), `As of ${MON_LONG[+latest.slice(5, 7) - 1]} ${latest.slice(0, 4)}${prevTotal != null ? ` · ${total - prevTotal >= 0 ? '+' : '−'}${inr(Math.abs(total - prevTotal))} vs previous month` : ''}`)}
     </section>
@@ -2107,6 +2109,250 @@ function openLandValuesDialog() {
   });
 }
 
+/* ================================================================
+   Growth & outlook
+   ================================================================ */
+const monthDiff = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
+const doublingYears = g => (g != null && g > 0 ? Math.log(2) / Math.log(1 + g) : null);
+const yrsText = y => (y == null ? '—' : y >= 100 ? '100+ yrs' : (y < 10 ? y.toFixed(1) : String(Math.round(y))) + ' yrs');
+const endFrac = mk => +mk.slice(0, 4) + +mk.slice(5, 7) / 12;
+function doublingWhen(mk, dy) {
+  if (dy == null) return '—';
+  const t = endFrac(mk) + dy;
+  const y = Math.floor(t - 1e-9);
+  const part = t - y;
+  return `${part < 0.34 ? 'early' : part < 0.67 ? 'mid' : 'late'} ${y}`;
+}
+
+/* growth of total net worth for every year that has balances */
+function nwYearRows() {
+  const keys = assetKeys();
+  if (keys.length < 2) return { rows: [], base: null };
+  const total = k => rowTotal(state.assets[k]);
+  const years = [...new Set(keys.map(k => +k.slice(0, 4)))];
+  const rows = [];
+  years.forEach(y => {
+    const ks = keys.filter(k => +k.slice(0, 4) === y);
+    const prev = keys.filter(k => +k.slice(0, 4) === y - 1);
+    const startKey = prev.length ? prev[prev.length - 1] : ks[0];
+    const endKey = ks[ks.length - 1];
+    if (startKey === endKey) return;
+    const start = total(startKey), end = total(endKey);
+    if (!(start > 0)) return;
+    const months = monthDiff(startKey, endKey);
+    const g = end / start - 1;
+    rows.push({ year: y, startKey, endKey, start, end, months, g, annual: Math.pow(Math.max(1 + g, 0.0001), 12 / months) - 1, dy: doublingYears(g) });
+  });
+  return { rows, base: rows.length ? { key: rows[0].startKey, value: rows[0].start } : null };
+}
+/* keep applying the latest year's growth until the money has doubled from where tracking began */
+function nwProjection(rows, base) {
+  if (!rows.length) return [];
+  const last = rows[rows.length - 1];
+  const out = [];
+  if (!(last.g > 0)) return out;
+  let value = last.end, y = last.year, mult = value / base.value;
+  for (let i = 0; i < 40 && mult < 2; i++) {
+    y += 1; value *= 1 + last.g; mult = value / base.value;
+    out.push({ year: y, value, mult, g: last.g });
+  }
+  return out;
+}
+
+function growthBanner() {
+  const { rows } = nwYearRows();
+  const cur = rows[rows.length - 1];
+  const title = cur && cur.dy ? `Net worth doubles in about ${yrsText(cur.dy)}` : 'Growth & outlook';
+  const sub = cur
+    ? (cur.dy ? `At ${pct(cur.g, 1)} growth in ${cur.year}, around ${doublingWhen(cur.endKey, cur.dy)}. Tap for yearly doubling, returns by asset and the 2027 outlook.`
+              : `${signedPct(cur.g)} in ${cur.year}. Tap for returns by asset and the 2027 outlook.`)
+    : 'Doubling time, returns by asset and the 2027 outlook';
+  return `<button class="banner" data-nav="growth"><span class="b-ic">📈</span><span class="b-main"><b>${title}</b><small>${sub}</small></span><span class="b-go">›</span></button>`;
+}
+
+const GROWTH_CLASSES = [
+  { id: 'gold', names: ['Gold'] }, { id: 'stocks', names: ['Stock'] }, { id: 'usd', names: ['USD'] }, { id: 'land', names: ['Land'] },
+  { id: 'lending', names: ['Gold Loan', 'NPA'] }, { id: 'cash', names: ['Bank', 'Hand', 'Amazon Pay'] }, { id: 'epf', names: ['EPF'] },
+];
+
+function avgMonthlySpend(year) {
+  const rows = monthData(year).filter(r => r.exp > 0);
+  return rows.length ? sum(rows.map(r => r.exp)) / rows.length : 0;
+}
+
+function viewGrowth() {
+  const N = window.NOTES || { classes: {}, timeline: [], sources: [], asOf: '', cpi: 6 };
+  const { rows, base } = nwYearRows();
+  const back = '<button class="link" data-nav="assets" style="margin:0 0 8px">‹ Portfolio</button>';
+  if (!rows.length) {
+    return `${back}<div class="card empty">Record month-end balances for at least two months in Portfolio and your growth, doubling time and outlook will appear here.</div>`;
+  }
+  const cur = rows[rows.length - 1];
+  const proj = nwProjection(rows, base);
+  const keys = assetKeys();
+  const latestKey = keys[keys.length - 1];
+  const latest = state.assets[latestKey] || {};
+  const total = rowTotal(latest);
+
+  /* ---- 1. headline ---- */
+  const annualDy = cur.months < 12 ? doublingYears(cur.annual) : null;
+  const savedAmt = sum(monthData(cur.year).filter(m => {
+    const mk = `${cur.year}-${pad(m.m)}`;
+    return mk > cur.startKey && mk <= cur.endKey;
+  }).map(m => m.net));
+  const savePts = cur.start > 0 ? savedAmt / cur.start : 0;
+  const splitNote = savedAmt > 0 && cur.months <= 12
+    ? ` Of this, about ${(savePts * 100).toFixed(1)} points came from saving (${inr(savedAmt)} saved, including interest and dividends received) and about ${((cur.g - savePts) * 100).toFixed(1)} points from your assets changing in value.`
+    : '';
+  const headline = `
+    <section class="card dbl">
+      <span class="pill ${cur.g >= 0 ? 'open' : ''}">${cur.year} growth ${signedPct(cur.g)}</span>
+      <div class="dbl-big">${cur.dy ? yrsText(cur.dy) : 'No doubling'}</div>
+      <div class="dbl-lbl">${cur.dy ? `to double your net worth at this rate · ${doublingWhen(cur.endKey, cur.dy)}` : 'Net worth did not grow over this period, so there is no doubling time yet.'}</div>
+      <p class="note" style="margin:12px 0 0;text-align:left">
+        From ${monthLong(cur.startKey)} to ${monthLong(cur.endKey)} (${cur.months} month${cur.months === 1 ? '' : 's'}) your net worth went ${inr(cur.start)} → ${inr(cur.end)}.
+        ${splitNote}
+        ${cur.dy ? ` The rule of 72 gives ${(72 / (cur.g * 100)).toFixed(1)} years.` : ''}
+        ${cur.months < 12 && annualDy ? ` That period is shorter than a year. Annualised it is ${pct(cur.annual, 1)}, which would double it in ${yrsText(annualDy)}.` : ''}
+      </p>
+    </section>`;
+
+  /* ---- 2. year by year ---- */
+  const tr = rows.map(r => `<tr>
+      <td>${r.year}${r.months < 12 ? `<br><small>${r.months} mo</small>` : ''}</td>
+      <td class="${r.g >= 0 ? 'pos' : 'neg'}">${signedPct(r.g)}</td><td>${r.dy ? `${yrsText(r.dy)}<br><small>${doublingWhen(r.endKey, r.dy)}</small>` : '—'}</td>
+      <td>${(r.end / base.value).toFixed(2)}×</td></tr>`).join('');
+  const pr = proj.map((p, i) => `<tr class="proj${i === proj.length - 1 ? ' hit' : ''}">
+      <td>${p.year}<br><small>projected</small></td><td>${signedPct(p.g)}</td><td>${i === proj.length - 1 ? '2× reached' : '—'}</td><td>${p.mult.toFixed(2)}×</td></tr>`).join('');
+  const chartProj = proj.slice(0, 10);
+  const labels = [monthShort(base.key, true), ...rows.map(r => String(r.year)), ...chartProj.map(p => p.year + 'P')];
+  const vals = [base.value, ...rows.map(r => r.end), ...chartProj.map(p => p.value)];
+  const alreadyDoubled = rows[rows.length - 1].end >= base.value * 2;
+  const yearly = `
+    <section class="card">
+      <div class="card-head"><h2>Growth and doubling, year by year</h2></div>
+      <div class="scroll"><table class="tbl">
+        <thead><tr><th>Year</th><th>Growth</th><th>Doubles in</th><th>vs start</th></tr></thead>
+        <tbody>${tr}${pr}</tbody>
+      </table></div>
+      <p class="note" style="margin:10px 0 0">Each year uses that year's own growth, so its doubling time and year change as new balances come in. "vs start" compares with ${monthLong(base.key)} (${inr(base.value)}); doubling means reaching ${inr(base.value * 2)}.
+        ${alreadyDoubled ? ' You have already doubled from the start.' : proj.length ? ` Projected rows repeat the latest growth of ${signedPct(cur.g)} a year until 2× is reached.` : ''}</p>
+      <div style="margin-top:12px">${svgLine(labels, vals)}</div>
+    </section>`;
+
+  /* ---- 3. growth by asset ---- */
+  const r = rows.find(x => x.year === ui.year) || cur;
+  const A = state.assets[r.startKey] || {}, Z = state.assets[r.endKey] || {};
+  const items = state.assetNames.filter(n => Z[n] != null || A[n] != null).map(n => {
+    const a = A[n], z = Z[n];
+    const g = a > 0 && z != null ? z / a - 1 : null;
+    return { n, a, z, g, share: z && r.end ? z / r.end : 0, dy: doublingYears(g) };
+  }).sort((x, y) => (y.g ?? -9) - (x.g ?? -9));
+  const maxAbs = Math.max(0.01, ...items.map(i => Math.abs(i.g || 0)));
+  const assetRows = items.map(i => `
+    <div class="gr">
+      <div class="gr-top"><b>${esc(i.n)}</b><span class="${i.g == null ? 'muted' : i.g >= 0 ? 'pos' : 'neg'}" style="font-weight:700">${i.g == null ? (i.a > 0 ? 'sold' : 'new') : signedPct(i.g)}</span></div>
+      <div class="gr-bar"><div style="width:${i.g == null ? 0 : Math.max(3, (Math.abs(i.g) / maxAbs) * 100).toFixed(1)}%;background:${i.g != null && i.g < 0 ? EXPENSE_COLOR : INCOME_COLOR}"></div></div>
+      <small>${i.a != null ? inr(i.a) : '—'} → ${i.z != null ? inr(i.z) : '—'} · ${pct(i.share, 0)} of net worth${i.g != null && i.g >= 1 ? ' · more than doubled' : i.dy ? ` · doubles in ${yrsText(i.dy)}` : ''}</small>
+    </div>`).join('');
+
+  const fdT = fdTotals(ui.year), ls = loanSummary(), gr = goldRate();
+  const invRows = [];
+  if (state.fds.length) invRows.push(['Fixed deposits', inr(fdT.principal), `${inr(fdT.interestAll)} received`, fdT.principal ? `${(fdT.monthlyOpen * 12 / fdT.principal * 100).toFixed(1)}% a yr` : '—', '']);
+  if (state.loans.length) invRows.push(['Gold loans', inr(ls.openCapital), `${inr(ls.accruedOpen + ls.realised)} earned`, ls.openCapital ? `${(ls.monthlyInterest * 12 / ls.openCapital * 100).toFixed(1)}% a yr` : '—', '']);
+  if (state.gold.length) {
+    const inv = sum(state.gold.map(g => g.invested));
+    const val = gr.eff ? sum(state.gold.map(g => goldInfo(g).value)) : null;
+    invRows.push(['Gold bought', inr(inv), val == null ? 'Set rate' : inr(val), val == null ? '—' : signedPct(val / inv - 1), val == null ? '' : plCls(val - inv)]);
+  }
+  const pricedLots = state.stocks.filter(s => stockPrice(s.name));
+  if (pricedLots.length) {
+    const inv = sum(pricedLots.map(s => s.invested)), val = sum(pricedLots.map(s => s.qty * stockPrice(s.name)));
+    invRows.push(['Stocks', inr(inv), inr(val), signedPct(val / inv - 1), plCls(val - inv)]);
+  }
+  const landRows = landSeries();
+  if (landRows.length) {
+    const lastL = landRows[landRows.length - 1], invL = sum(state.land.map(l => l.cost));
+    invRows.push(['Land', inr(invL), inr(lastL.value), signedPct(lastL.value / invL - 1), plCls(lastL.value - invL)]);
+  }
+  const invTable = invRows.length ? `
+    <section class="card">
+      <div class="card-head"><h2>Your tracked investments</h2></div>
+      <div class="scroll"><table class="tbl">
+        <thead><tr><th>Investment</th><th>Put in</th><th>Now / earned</th><th>Return</th></tr></thead>
+        <tbody>${invRows.map(x => `<tr><td>${x[0]}</td><td>${x[1]}</td><td>${x[2]}</td><td class="${x[4]}">${x[3]}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <p class="note" style="margin:10px 0 0">Deposits and gold loans show the rate they pay (1.5% a month is 18% a year, simple). The others show profit or loss on cost.</p>
+    </section>` : '';
+
+  const assets = `
+    <section class="card">
+      <div class="card-head"><h2>Growth by asset</h2><span class="muted">${monthShort(r.startKey, true)} → ${monthShort(r.endKey, true)}</span></div>
+      ${assetRows}
+      <p class="note" style="margin:12px 0 0">These are changes in balance. They include money you added or withdrew (for example lending more, or moving cash), not only price growth. For real returns see the next card.</p>
+    </section>
+    ${invTable}`;
+
+  /* ---- 4. risk checks on this portfolio ---- */
+  const share = names => (total ? sum(names.map(n => latest[n] || 0)) / total : 0);
+  const risks = [];
+  const top = Object.entries(latest).sort((a, b) => b[1] - a[1])[0];
+  if (top && total && top[1] / total > 0.25) risks.push(['warn', `<b>${esc(top[0])}</b> is ${pct(top[1] / total, 0)} of your net worth, so one asset drives a large part of the result.${top[0] === 'Land' ? ' Land is also the hardest to sell quickly.' : ''}`]);
+  const goldShare = share(['Gold', 'Gold Loan']);
+  if (goldShare > 0.2) risks.push(['warn', `Gold (${pct(share(['Gold']), 0)}) and Gold Loan (${pct(share(['Gold Loan']), 0)}) together are <b>${pct(goldShare, 0)}</b> of your net worth, and both depend on the gold price. Gold fell about 15% this year.`]);
+  const lend = fdT.principal + ls.openCapital;
+  if (lend > 0 && total) risks.push(['warn', `Open FDs and gold loans total <b>${inr(lend)}</b> (${pct(lend / total, 0)} of net worth) at 18% a year, about two to three times what banks pay (6.6–8.25%). Returns that high usually carry more risk of delay or default.${latest.NPA ? ` Your NPA line is already ${inr(latest.NPA)}.` : ''}`]);
+  if (latest.Hand > 0) risks.push(['warn', `<b>${inr(latest.Hand)}</b> is held as cash in hand. At ${N.cpi || 6}% inflation that loses about <b>${inr(latest.Hand * (N.cpi || 6) / 100)}</b> of buying power a year.`]);
+  const liquid = sum(['Bank', 'Hand', 'Amazon Pay'].map(n => latest[n] || 0));
+  const spend = avgMonthlySpend(ui.year);
+  if (spend > 0 && liquid > 0) risks.push(['ok', `Your liquid money (${inr(liquid)}) covers about <b>${Math.round(liquid / spend)} months</b> of spending (${inr(spend)} a month). That is far above the usual 6–12 months, so a large part is idle.`]);
+  if (latest.Stock != null && total && latest.Stock / total < 0.1) risks.push(['info', `Stocks are only ${pct(latest.Stock / total, 0)} of your net worth, so equity gains or losses move your total very little.`]);
+  if (latest.USD != null && total) risks.push(['info', `US dollars are ${pct(latest.USD / total, 0)} of net worth. They gain when the rupee weakens and lose when it strengthens toward ₹90–92, as SBI expects.`]);
+  const riskHTML = `
+    <section class="card">
+      <div class="card-head"><h2>Risk checks on your portfolio</h2><span class="muted">${monthShort(latestKey, true)}</span></div>
+      ${risks.length ? risks.map(([lvl, t]) => `<div class="risk ${lvl}"><span>${lvl === 'warn' ? '⚠️' : lvl === 'ok' ? '✅' : 'ℹ️'}</span><div>${t}</div></div>`).join('') : '<p class="muted">Nothing stands out.</p>'}
+    </section>`;
+
+  /* ---- 5. what moved each asset class, and what is next ---- */
+  const cls = GROWTH_CLASSES.map(c => {
+    const note = (N.classes || {})[c.id];
+    if (!note) return '';
+    const end = sum(c.names.map(n => latest[n] || 0));
+    let s = 0, e = 0;
+    c.names.forEach(n => { if (A[n] > 0 && Z[n] != null) { s += A[n]; e += Z[n]; } });
+    const g = s > 0 ? e / s - 1 : null;
+    const sub = end > 0 ? `${pct(total ? end / total : 0, 0)} of your net worth${g == null ? '' : ` · ${signedPct(g)} in ${r.year}`}` : 'Not in your portfolio snapshot';
+    return `
+    <details class="fact">
+      <summary><span class="f-ic">${note.icon}</span><span class="f-main"><b>${esc(note.title)}</b><small>${sub}</small></span><span class="chev">⌄</span></summary>
+      <div class="f-body">
+        <h4>What happened in 2026</h4><p>${esc(note.happened)}</p>
+        <h4>Looking to 2027</h4><p>${esc(note.outlook)}</p>
+        <h4>Worth considering</h4><ul>${note.consider.map(c2 => `<li>${esc(c2)}</li>`).join('')}</ul>
+      </div>
+    </details>`;
+  }).join('');
+  const factors = `
+    <h3 class="sect">What moved your money, and what is next</h3>
+    <p class="note" style="margin:0 0 10px">Notes researched from public news on ${esc(N.asOf)}. Forecasts are opinions and can be wrong. This is information to help you decide, not financial advice.</p>
+    ${cls}`;
+
+  const timeline = (N.timeline || []).length ? `
+    <section class="card" style="margin-top:14px">
+      <div class="card-head"><h2>2026 in brief</h2></div>
+      <ul class="tl">${N.timeline.map(t => `<li><span class="tl-ic">${t.icon}</span><div><small>${esc(t.when)}</small><b>${esc(t.title)}</b><p>${esc(t.text)}</p></div></li>`).join('')}</ul>
+    </section>` : '';
+
+  const sources = (N.sources || []).length ? `
+    <details class="fact" style="margin-top:4px">
+      <summary><span class="f-ic">🔗</span><span class="f-main"><b>Sources</b><small>${N.sources.length} articles used for these notes</small></span><span class="chev">⌄</span></summary>
+      <div class="f-body"><ul>${N.sources.map(s2 => `<li><a href="${esc(s2.url)}" target="_blank" rel="noopener">${esc(s2.name)}</a></li>`).join('')}</ul></div>
+    </details>` : '';
+
+  return `${back}${headline}${yearly}${assets}${riskHTML}${factors}${timeline}${sources}`;
+}
+
 function viewSettings() {
   const dates = state.tx.map(t => t.date).sort();
   const bytes = new Blob([localStorage.getItem(STORE_KEY) || '']).size;
@@ -2145,7 +2391,7 @@ function viewSettings() {
     ${installCardHTML()}`;
 }
 
-const VIEWS = { dashboard: viewDashboard, ledger: viewLedger, monthly: viewMonthly, assets: viewAssets, invest: viewInvest, upload: viewUpload, settings: viewSettings };
+const VIEWS = { dashboard: viewDashboard, ledger: viewLedger, monthly: viewMonthly, assets: viewAssets, invest: viewInvest, upload: viewUpload, growth: viewGrowth, settings: viewSettings };
 const TITLES = {
   dashboard: ['Cash Flow', 'Your money at a glance'],
   ledger: ['Daily', 'Every income and expense'],
@@ -2153,6 +2399,7 @@ const TITLES = {
   assets: ['Portfolio', 'Net worth and holdings'],
   invest: ['Invest', 'Deposits, gold and loans'],
   upload: ['Upload', 'Bulk import from Excel'],
+  growth: ['Growth', 'Doubling time, returns and outlook'],
   settings: ['Settings', 'Data and backup'],
 };
 
@@ -2167,7 +2414,7 @@ function renderHeader() {
 }
 function updateTabs() {
   document.querySelectorAll('.tabbar [data-nav]').forEach(b => {
-    if (b.dataset.nav === ui.view) b.setAttribute('aria-current', 'page');
+    if (b.dataset.nav === (ui.view === 'growth' ? 'assets' : ui.view)) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
 }
