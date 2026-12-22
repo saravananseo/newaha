@@ -9,8 +9,10 @@ An installable, offline-capable web app. No build step.
 - Monthly: month picker, day-by-day chart, breakdowns, year-at-a-glance table
 - Growth (banner on Home and Portfolio): net-worth doubling time, year-by-year growth and projection, growth by asset, risk checks, and dated research notes on 2026 drivers and the 2027 outlook (edit window.NOTES at the end of data.js)
 - Retirement (banner on Home and Growth): corpus needed, on-track check, earliest retirement age, what-if grid, money-by-age chart
+- Family goals (inside Retirement): children's school, MBBS and marriage costs deducted from the corpus; coverage before and after
+- Blank fields in the Retirement plan and Family goals are worked out from your own data (spending, saving, Education spending, ages, CPI, asset growth) and tagged "(auto)"
 - Portfolio: balances, allocation, holdings, balance trend, record month-end balances
-- Invest: Fixed deposits, Gold (24K rate setting), Stocks (lots + price list), Land (monthly value growth), Gold loans
+- Invest: Fixed deposits, Gold (24K rate setting), Stocks (lots + price list), Land (simple interest on principal, month by month), Gold loans
 - Upload: bulk import from .xlsx / .csv (Daily, Portfolio, FDs, Gold loans, Gold, Stocks, Land)
 - Settings (gear icon): backup, restore, reset. Theme toggle is next to it.
 

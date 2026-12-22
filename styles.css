@@ -580,3 +580,11 @@ details[open] .chev{transform:rotate(180deg)}
 :root[data-theme="light"] .tbl td.cv.mid{color:#b45309}
 .preview b.neg{color:var(--neg)} .preview b.pos{color:var(--pos)}
 .risk.ok{background:var(--pos-soft)}
+
+/* family goals */
+.kpi>strong.amber{color:#ffb86b}
+:root[data-theme="light"] .kpi>strong.amber{color:#b45309}
+
+.tbl.tight th,.tbl.tight td{padding:10px 3px;font-size:12.5px}
+.tbl.tight th{font-size:10.5px;letter-spacing:.04em}
+.tbl.tight td:first-child{white-space:nowrap}

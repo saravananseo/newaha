@@ -187,6 +187,7 @@ function seedState() {
     stockPrices: {},
     land: [],
     retire: null,
+    family: null,
   };
 }
 function loadState() {
@@ -1333,10 +1334,10 @@ const UPLOAD_TYPES = {
     replaceLabel: 'Replace all existing stock lots',
   },
   land: {
-    icon: '🏞️', title: 'Land', sub: 'Monthly land values',
-    cols: ['Property name', 'Month (2026-03, Mar 2026, or 1 to 12)', 'Value that month', 'Amount invested (optional)', 'Location (optional)', 'Purchase date (optional)', 'Note'],
-    sample: [['Plot A', '2026-01', 2500000, 2400000, 'Near highway', '2025-12-01', ''], ['Plot A', '2026-02', 2540000, '', '', '', '']],
-    tip: 'One row per property per month. Rows with the same property name are combined, so you can import a whole value history at once.',
+    icon: '🏞️', title: 'Land', sub: 'Principal and simple interest',
+    cols: ['Property name', 'Start date', 'Principal (₹)', 'Interest per month % (optional)', 'Location (optional)', 'Note'],
+    sample: [['Plot A', '2025-12-01', 5000000, 1, 'Near highway', ''], ['Plot B', '2026-06-15', 2000000, '', '', 'Rate worked out from Portfolio']],
+    tip: 'Interest is simple: principal × monthly rate × months. Leave the rate blank to have it worked out from your Portfolio Land balance.',
     replaceLabel: 'Replace all existing land records',
   },
 };
@@ -1532,23 +1533,19 @@ function parseUpload(type, rows, year) {
     });
   } else if (type === 'land') {
     const c = mapCols(header, {
-      name: { find: ['property', 'plot', 'name'], pos: 0 }, month: { find: ['month'], pos: 1 }, value: { find: ['value', 'market'], pos: 2 },
-      cost: { find: ['invested', 'cost', 'purchase price'], pos: 3 }, location: { find: ['location', 'place'], pos: 4 },
-      date: { find: ['purchase', 'bought'], pos: 5 }, note: { find: ['note', 'remark'], pos: 6 },
+      name: { find: ['property', 'plot', 'name'], pos: 0 }, date: { find: ['start', 'date', 'invested on', 'purchase'], pos: 1 },
+      cost: { find: ['principal', 'invested', 'cost', 'amount'], pos: 2 }, rate: { find: ['rate', 'interest'], pos: 3 },
+      location: { find: ['location', 'place'], pos: 4 }, note: { find: ['note', 'remark'], pos: 5 },
     });
     data.forEach((r, i) => {
       if (blank(r)) return;
       const n = i + 2;
       const name = cellText(r[c.name]);
-      const monthRaw = r[c.month];
-      const month = monthRaw == null || monthRaw === '' ? null : cellMonth(monthRaw, year);
-      const value = cellNum(r[c.value]);
       const cost = cellNum(r[c.cost]);
+      const rate = cellRate(r[c.rate]);
       if (!name) return bad(n, 'property name is missing');
-      if (monthRaw != null && monthRaw !== '' && !month) return bad(n, 'month not recognised');
-      if (!(value > 0) && !(cost > 0)) return bad(n, 'needs a value or an amount invested');
-      if (value > 0 && !month) return bad(n, 'a value needs a month');
-      items.push({ name, month, value: value > 0 ? value : null, cost: cost > 0 ? cost : null, location: cellText(r[c.location]), date: cellDate(r[c.date], year) || '', note: cellText(r[c.note]) });
+      if (!(cost > 0)) return bad(n, 'principal must be above zero');
+      items.push({ name, date: cellDate(r[c.date], year) || '', cost, rate: rate == null ? null : Number((rate * 100).toFixed(4)), location: cellText(r[c.location]), note: cellText(r[c.note]) });
     });
   }
   return { items, errors, assetNames };
@@ -1558,7 +1555,7 @@ function previewTable(type, items) {
   const head = {
     daily: ['Date', 'Type', 'Category', 'Amount'], portfolio: ['Month', 'Assets', 'Total'],
     fds: ['Date', 'Capital', 'Rate', 'Closed'], loans: ['Loan', 'Given', 'Capital', 'Released'], gold: ['Date', 'Carat', 'Grams', 'Invested'],
-    stocks: ['Stock', 'Date', 'Qty', 'Invested'], land: ['Property', 'Month', 'Value', 'Invested'],
+    stocks: ['Stock', 'Date', 'Qty', 'Invested'], land: ['Property', 'Start', 'Principal', 'Rate'],
   }[type];
   const cells = it => {
     switch (type) {
@@ -1567,7 +1564,7 @@ function previewTable(type, items) {
       case 'fds': return [fmtDate(it.given), inr(it.capital), `${Number((it.rate * 100).toFixed(2))}%`, it.release ? fmtDate(it.release) : 'Open'];
       case 'loans': return [it.ref || '—', fmtDate(it.given), inr(it.capital), it.release ? fmtDate(it.release) : 'Open'];
       case 'stocks': return [it.name, fmtDate(it.date), num2(it.qty), inr(it.invested)];
-      case 'land': return [it.name, it.month || '—', it.value ? inr(it.value) : '—', it.cost ? inr(it.cost) : '—'];
+      case 'land': return [it.name, it.date ? fmtDate(it.date) : 'Auto', inr(it.cost), it.rate != null ? `${it.rate}% a month` : 'Auto'];
       default: return [fmtDate(it.date), `${it.carat}K`, num2(it.grams), inr(it.invested)];
     }
   };
@@ -1694,19 +1691,7 @@ function runImport() {
     });
   } else if (u.type === 'land') {
     if (u.replace) state.land = [];
-    items.forEach(i => {
-      let l = state.land.find(x => x.name.toLowerCase() === i.name.toLowerCase());
-      if (!l) {
-        l = { id: 'N' + newId(), name: i.name, location: '', date: '', cost: 0, note: '', values: {} };
-        state.land.push(l);
-      }
-      if (i.cost && !l.cost) l.cost = i.cost;
-      if (i.location && !l.location) l.location = i.location;
-      if (i.date && !l.date) l.date = i.date;
-      if (i.note && !l.note) l.note = i.note;
-      if (i.month && i.value) l.values[i.month] = i.value;
-    });
-    state.land.forEach(l => { if (!l.cost) { const vk = Object.keys(l.values).sort(); l.cost = vk.length ? l.values[vk[0]] : 0; } });
+    items.forEach(i => state.land.push({ id: 'N' + newId(), name: i.name, location: i.location, date: i.date, cost: i.cost, rate: i.rate, note: i.note, values: {} }));
   }
   persist();
   uploadLog.unshift({ type: T.title, count: items.length, skipped: errors.length, file: u.fileName, when: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
@@ -1888,7 +1873,8 @@ function openStockPricesDialog() {
 }
 
 /* ================================================================
-   Land: money invested, valued month by month to track growth
+   Land: a real-estate investment that earns simple interest on its principal.
+   After k months it is worth  principal + principal × monthly rate × k  (the interest never compounds).
    ================================================================ */
 const monthKeyNow = () => todayISO().slice(0, 7);
 const monthShort = (mk, withYear) => {
@@ -1897,134 +1883,181 @@ const monthShort = (mk, withYear) => {
 };
 const monthLong = mk => { const [y, m] = mk.split('-').map(Number); return `${MON_LONG[m - 1]} ${y}`; };
 const nextMonth = mk => { const [y, m] = mk.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${pad(m + 1)}`; };
+const fmtRate = r => `${Number((r * 100).toFixed(2))}%`;
+const signedPct = v => (v == null ? '—' : (v >= 0 ? '+' : '−') + (Math.abs(v) * 100).toFixed(1) + '%');
 
-function landStart(l) {
-  const vk = Object.keys(l.values || {}).sort();
-  return l.date ? l.date.slice(0, 7) : (vk[0] || null);
+/* interest is booked at month-end, so "now" is the last month-end that has passed */
+function landNowKey() {
+  const t = todayDate();
+  const lastDay = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
+  return t.getDate() === lastDay ? monthKeyNow() : monthAddKey(monthKeyNow(), -1);
 }
-/* value in a month: the latest value recorded up to then, or the cost before any value exists */
-function landValueAt(l, mk) {
-  const keys = Object.keys(l.values || {}).filter(k => k <= mk).sort();
-  return keys.length ? l.values[keys[keys.length - 1]] : l.cost;
+/* the Land balance you keep in Portfolio: its usual monthly rise is the interest earned each month */
+function landPortfolioInfo() {
+  const keys = assetKeys().filter(k => state.assets[k] && state.assets[k].Land != null);
+  if (keys.length < 2) return null;
+  const vals = keys.map(k => state.assets[k].Land);
+  const diffs = vals.slice(1).map((v, i) => v - vals[i]).filter(d => d > 0).sort((a, b) => a - b);
+  if (!diffs.length) return null;
+  return { inc: diffs[Math.floor(diffs.length / 2)], lastKey: keys[keys.length - 1], lastValue: vals[vals.length - 1] };
 }
-/* totals for every month; growth excludes money added by new purchases */
-function landSeries() {
-  const props = state.land.map(l => ({ l, start: landStart(l) })).filter(p => p.start);
-  if (!props.length) return [];
-  const keys = [];
-  props.forEach(p => { keys.push(p.start); Object.keys(p.l.values || {}).forEach(k => keys.push(k)); });
-  keys.sort();
-  const first = keys[0], last = keys[keys.length - 1];
+/* rate and start date for every property; blanks are worked out from Portfolio */
+function landResolve() {
+  const info = landPortfolioInfo();
+  const lands = state.land;
+  const own = l => (l.rate != null && l.rate !== '' ? Number(l.rate) / 100 : null);
+  const legacy = l => {   // older records that stored monthly values
+    const vk = Object.keys(l.values || {}).sort();
+    if (vk.length < 2 || !(l.cost > 0)) return null;
+    const d = [];
+    for (let i = 1; i < vk.length; i++) d.push((l.values[vk[i]] - l.values[vk[i - 1]]) / Math.max(1, monthDiff(vk[i - 1], vk[i])));
+    d.sort((a, b) => a - b);
+    const m = d[Math.floor(d.length / 2)];
+    return m > 0 ? m / l.cost : null;
+  };
+  /* blank rate = the Portfolio Land balance's monthly rise ÷ the principal of properties that have no rate of their own */
+  const needAuto = lands.filter(l => own(l) == null && legacy(l) == null);
+  const base = sum(needAuto.map(l => l.cost));
+  const autoRate = info && base > 0 ? info.inc / base : null;
+  return lands.map(l => {
+    let rate = own(l);
+    const rateAuto = rate == null;
+    if (rateAuto) rate = legacy(l) ?? autoRate;
+    let start = l.date ? l.date.slice(0, 7) : null, startAuto = false;
+    if (!start && lands.length === 1 && info && rate > 0 && info.lastValue > l.cost) {
+      start = monthAddKey(info.lastKey, -Math.round((info.lastValue - l.cost) / (l.cost * rate)));
+      startAuto = true;
+    }
+    if (!start) { const vk = Object.keys(l.values || {}).sort(); if (vk.length) { start = vk[0]; startAuto = true; } }
+    return { l, rate, rateAuto, start, startAuto };
+  });
+}
+function landValueAt(r, mk) {
+  if (!r.start || mk < r.start) return 0;
+  if (r.rate == null) return r.l.cost;
+  return r.l.cost * (1 + r.rate * monthDiff(r.start, mk));
+}
+/* totals at every month-end from the first investment to now */
+function landSeries(res = landResolve()) {
+  const started = res.filter(r => r.start);
+  if (!started.length) return [];
+  const first = started.map(r => r.start).sort()[0];
+  const nowKey = landNowKey();
+  const end = nowKey < first ? first : nowKey;
   const rows = [];
   let prev = null;
-  for (let mk = first; mk <= last; mk = nextMonth(mk)) {
-    const live = props.filter(p => p.start <= mk);
-    const value = sum(live.map(p => landValueAt(p.l, mk)));
-    const invested = sum(live.map(p => p.l.cost));
-    const added = sum(props.filter(p => p.start === mk).map(p => p.l.cost));
+  for (let mk = first; mk <= end; mk = nextMonth(mk)) {
+    const live = started.filter(r => r.start <= mk);
+    const value = sum(live.map(r => landValueAt(r, mk)));
+    const principal = sum(live.map(r => r.l.cost));
+    const added = sum(started.filter(r => r.start === mk).map(r => r.l.cost));
     const change = prev ? value - prev.value - added : 0;
-    const row = { mk, value, invested, added, change, pct: prev && prev.value > 0 ? change / prev.value : null };
+    const row = { mk, value, principal, interest: value - principal, added, change, pct: prev && prev.value > 0 ? change / prev.value : null };
     rows.push(row);
     prev = row;
   }
   return rows;
 }
-function landProp(l) {
-  const vk = Object.keys(l.values || {}).sort();
-  const value = vk.length ? l.values[vk[vk.length - 1]] : null;
-  const before = vk.length > 1 ? l.values[vk[vk.length - 2]] : l.cost;
-  return {
-    value, latestKey: vk[vk.length - 1] || null,
-    gain: value == null ? null : value - l.cost,
-    gainPct: value == null || !l.cost ? null : (value - l.cost) / l.cost,
-    last: value == null ? null : value - before,
-    lastPct: value == null || !before ? null : (value - before) / before,
-  };
+function landSummary(res = landResolve()) {
+  const rows = landSeries(res);
+  const last = rows[rows.length - 1];
+  const principal = sum(state.land.map(l => l.cost));
+  const monthly = sum(res.map(r => r.l.cost * (r.rate || 0)));
+  return { rows, last, principal, value: last ? last.value : principal, interest: last ? last.interest : 0, monthly,
+    yieldYr: principal ? (monthly * 12) / principal : 0, missingRate: res.some(r => r.rate == null) };
 }
-const signedPct = v => (v == null ? '—' : (v >= 0 ? '+' : '−') + (Math.abs(v) * 100).toFixed(1) + '%');
 
 function viewLand() {
-  const rows = landSeries();
-  const cost = sum(state.land.map(l => l.cost));
-  const latest = rows[rows.length - 1];
-  const value = latest ? latest.value : 0;
-  const gain = latest ? value - cost : null;
-  const props = state.land.map(l => ({ l, P: landProp(l) })).sort((a, b) => b.l.cost - a.l.cost);
-  const nowKey = monthKeyNow();
-  const needsUpdate = state.land.length && !state.land.some(l => l.values && l.values[nowKey]);
-
+  const res = landResolve();
+  const S = landSummary(res);
+  const rows = S.rows, last = S.last;
   const recent = rows.slice(-24);
   const multiYear = recent.length && recent[0].mk.slice(0, 4) !== recent[recent.length - 1].mk.slice(0, 4);
-  const labels = recent.map(r => monthShort(r.mk, multiYear));
-  const growthVals = recent.map(r => (r.pct == null ? 0 : r.pct * 100));
+  const step = Math.max(1, Math.ceil(recent.length / 6));
+  const labels = recent.map((r, i) => ((recent.length - 1 - i) % step === 0 ? monthShort(r.mk, multiYear) : ''));
   const tableRows = rows.slice(-12).reverse().map(r => `
-    <tr><td>${monthShort(r.mk, true)}</td><td>${inr(r.value)}</td>
-    <td class="${r.change === 0 ? '' : r.change > 0 ? 'pos' : 'neg'}">${r.pct == null ? '—' : plText(r.change)}</td>
-    <td class="${r.pct == null || r.pct === 0 ? '' : r.pct > 0 ? 'pos' : 'neg'}">${signedPct(r.pct)}</td></tr>`).join('');
+    <tr><td>${monthShort(r.mk, true)}</td><td>${inr(r.interest)}</td><td>${inr(r.value)}</td>
+    <td class="${r.change > 0 ? 'pos' : ''}">${r.pct == null ? '—' : plText(r.change)}</td></tr>`).join('');
 
-  const cards = props.map(({ l, P }) => `
-    <button class="fd" data-land="${esc(l.id)}">
+  /* looking ahead: value at future month-ends */
+  const ahead = last && S.monthly > 0 ? [6, 12, 24, 60].map(k => {
+    const mk = monthAddKey(last.mk, k);
+    const v = sum(res.filter(r => r.start).map(r => landValueAt(r, mk)));
+    return `<tr><td>${monthShort(mk, true)}<br><small>in ${k >= 12 ? `${k / 12} yr${k === 12 ? '' : 's'}` : `${k} months`}</small></td><td>${inr(v)}</td><td class="pos">${plText(v - S.principal)}</td></tr>`;
+  }).join('') : '';
+  const remain = last && S.monthly > 0 ? Math.max(0, (S.principal - S.interest) / S.monthly) : null;
+
+  const cards = [...res].sort((a, b) => b.l.cost - a.l.cost).map(r => {
+    const nowKey = landNowKey();
+    const v = r.start && r.start <= nowKey ? landValueAt(r, nowKey) : r.l.cost;
+    return `
+    <button class="fd" data-land="${esc(r.l.id)}">
       <div class="fd-top">
-        <div class="row-main"><b>${esc(l.name)}</b><small>${l.location ? esc(l.location) + ' · ' : ''}${l.date ? 'bought ' + fmtDate(l.date) : 'Purchase date not set'}${l.note ? ' · ' + esc(l.note) : ''}</small></div>
-        <span class="pill ${P.gain == null ? '' : P.gain >= 0 ? 'open' : ''}">${P.gain == null ? 'No value' : signedPct(P.gainPct)}</span>
+        <div class="row-main"><b>${esc(r.l.name)}</b><small>${r.l.location ? esc(r.l.location) + ' · ' : ''}${r.start ? 'from ' + monthLong(r.start) + (r.startAuto || r.l.dateAuto ? ' (auto)' : '') : 'start date needed'}${r.l.note ? ' · ' + esc(r.l.note) : ''}</small></div>
+        <span class="pill ${r.rate == null ? 'warn' : 'open'}">${r.rate == null ? 'Add a rate' : fmtRate(r.rate) + ' a month' + (r.rateAuto ? ' (auto)' : '')}</span>
       </div>
       <div class="fd-bot">
-        <div><span>Invested</span><b>${inr(l.cost)}</b></div>
-        <div><span>Value${P.latestKey ? ' · ' + monthShort(P.latestKey, true) : ''}</span><b>${P.value == null ? '—' : inr(P.value)}</b></div>
-        <div><span>Last change</span><b class="${plCls(P.last)}">${P.last == null ? '—' : signedPct(P.lastPct)}</b></div>
+        <div><span>Principal</span><b>${inr(r.l.cost)}</b></div>
+        <div><span>Interest so far</span><b class="pos">${inr(v - r.l.cost)}</b></div>
+        <div><span>Value now</span><b>${inr(v)}</b></div>
       </div>
-    </button>`).join('');
+    </button>`;
+  }).join('');
 
   return `
-    ${needsUpdate ? `<section class="card nudge">
-      <div class="card-head" style="margin:0"><div><h2 style="margin:0">Record ${MON_LONG[+nowKey.slice(5, 7) - 1]} values</h2><small>Update this month's value to keep the growth chart current.</small></div>
-      <button class="primary" data-act="landValues">Update</button></div>
-    </section>` : ''}
-
+    ${S.missingRate && state.land.length ? `<section class="card nudge"><h2 style="margin:0 0 4px">A rate is missing</h2><small>Add the interest rate to a property, or keep your Land balance in Portfolio for two or more months so it can be worked out.</small></section>` : ''}
     <section class="stats">
-      ${kpi('Invested', inr(cost), `${state.land.length} propert${state.land.length === 1 ? 'y' : 'ies'}`)}
-      ${kpi('Value now', latest ? inr(value) : '—', latest ? `As of ${monthLong(latest.mk)}` : 'No values yet', latest ? 'pos' : '')}
-      ${kpi('Total gain', plText(gain), gain == null || !cost ? ' ' : signedPct(gain / cost) + ' on cost', plCls(gain))}
-      ${kpi('Last month', latest && latest.pct != null ? signedPct(latest.pct) : '—', latest && latest.pct != null ? plText(latest.change) : 'Needs two months', latest && latest.pct != null ? plCls(latest.change) : '')}
+      ${kpi('Principal', inr(S.principal), `${state.land.length} propert${state.land.length === 1 ? 'y' : 'ies'}`)}
+      ${kpi('Value now', last ? inr(S.value) : '—', last ? `Month-end ${monthLong(last.mk)}` : 'Add a property', last ? 'pos' : '')}
+      ${kpi('Interest earned', inr(S.interest), S.principal ? `${pct(S.interest / S.principal, 1)} of principal` : ' ', 'pos')}
+      ${kpi('Interest / month', inr(S.monthly), S.principal ? `${fmtRate(S.monthly / S.principal)} a month · ${(S.yieldYr * 100).toFixed(1)}% a year` : ' ', 'pos')}
     </section>
 
+    ${rows.length > 1 ? `
+    <section class="card">
+      <div class="card-head"><h2>Principal and interest by month</h2><span class="muted">${recent.length} months</span></div>
+      ${svgLine(labels, recent.map(r => r.value))}
+    </section>` : ''}
     ${rows.length ? `
     <section class="card">
-      <div class="card-head"><h2>Land value by month</h2><span class="muted">${recent.length} month${recent.length === 1 ? '' : 's'}</span></div>
-      ${svgLine(labels, recent.map(r => r.value))}
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>Monthly growth</h2><span class="muted">% change</span></div>
-      ${recent.length > 1 ? svgSigned(labels, growthVals, { fmt: v => v.toFixed(1) + '%' }) : '<p class="muted">Record a second month to see growth.</p>'}
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>Month by month</h2><button class="link" data-act="landValues">Update values</button></div>
-      <div class="scroll"><table class="tbl">
-        <thead><tr><th>Month</th><th>Value</th><th>Change</th><th>Growth</th></tr></thead>
+      <div class="card-head"><h2>Month by month</h2></div>
+      <div class="scroll"><table class="tbl tight">
+        <thead><tr><th>Month</th><th>Interest</th><th>Total</th><th>+ Month</th></tr></thead>
         <tbody>${tableRows}</tbody>
       </table></div>
+    </section>` : ''}
+    ${ahead ? `
+    <section class="card">
+      <div class="card-head"><h2>Looking ahead</h2></div>
+      <div class="scroll"><table class="tbl">
+        <thead><tr><th>Month-end</th><th>Value</th><th>Interest to date</th></tr></thead>
+        <tbody>${ahead}</tbody>
+      </table></div>
+      <p class="note" style="margin:10px 0 0">Simple interest adds the same ${inr(S.monthly)} every month. ${remain != null ? `Interest will equal your principal, doubling the money, in about <b>${yrsText(remain / 12)}</b> (around ${monthLong(monthAddKey(last.mk, Math.ceil(remain)))}).` : ''}</p>
     </section>` : ''}
 
     <div class="toolrow">
       <span class="muted" style="font-size:13px">Tap a property to edit it</span>
-      <div class="btns"><button class="ghost" data-act="landValues">Update values</button><button class="primary" data-act="newLand">+ Add land</button></div>
+      <button class="primary" data-act="newLand">+ Add land</button>
     </div>
-    ${cards || '<div class="card empty">No land added yet. Add a property with the amount you invested, then record its value each month.</div>'}
-    <p class="note">Growth is measured on value changes only, so a new purchase does not count as growth. A month with no new value keeps the previous one.</p>`;
+    ${cards || '<div class="card empty">No land added yet. Add the principal you invested and the interest rate, or leave the rate blank to work it out from your Portfolio balance.</div>'}
+    <p class="note">Interest is simple: principal × monthly rate × months, added at each month-end. It is not compounded, so every month adds the same amount and the percentage growth on the total slowly shrinks.</p>`;
 }
 
 function openLandDialog(l) {
   const isNew = !l;
-  const d = l || { name: '', location: '', date: todayISO(), cost: '', note: '' };
+  const d = l || { name: '', location: '', date: '', cost: '', rate: null, note: '' };
+  const info = landPortfolioInfo();
   const body = `
     <div class="fields">
       <label>Property name<input name="name" type="text" required maxlength="60" placeholder="e.g. Plot near highway" value="${esc(d.name)}"></label>
       <label>Location (optional)<input name="location" type="text" maxlength="80" value="${esc(d.location || '')}"></label>
       <div class="inline" style="grid-template-columns:1fr 1fr">
-        <label>Invested on<input name="date" type="date" value="${esc(d.date || '')}"></label>
-        <label>Amount invested (₹)<input name="cost" type="number" inputmode="decimal" min="1" step="1" required value="${esc(d.cost)}"></label>
+        <label>Principal invested (₹)<input name="cost" type="number" inputmode="decimal" min="1" step="1" required value="${esc(d.cost)}"></label>
+        <label>Interest per month (%)<input name="rate" type="number" inputmode="decimal" min="0" max="20" step="any" placeholder="Auto" value="${d.rate == null ? '' : esc(d.rate)}"></label>
       </div>
-      <label>Value today (₹, optional)<input name="current" type="number" inputmode="decimal" min="0" step="1" placeholder="Records this month's value"></label>
+      <label>Start date<input name="date" type="date" value="${esc(d.date || '')}"></label>
+      <p class="note" style="margin:0">Leave the rate or the start date blank to work them out from your Portfolio${info ? `: your Land balance rises about ${inr(info.inc)} a month, so a blank rate is that amount ÷ the principal of the properties with no rate` : ' (needs your Land balance for two or more months)'}. A blank start date can only be worked out when you have a single property.</p>
       <label>Note (optional)<input name="note" type="text" maxlength="120" value="${esc(d.note || '')}"></label>
     </div>
     <div class="sheet-actions">
@@ -2040,75 +2073,40 @@ function openLandDialog(l) {
 function saveLand(form, id) {
   const name = String(form.elements.name.value || '').trim();
   const cost = Number(form.elements.cost.value);
-  const current = Number(form.elements.current.value);
+  const rateRaw = form.elements.rate.value.trim();
   if (!name) { toast('Enter a property name'); return false; }
-  if (!(cost > 0)) { toast('Enter the amount invested'); return false; }
+  if (!(cost > 0)) { toast('Enter the principal invested'); return false; }
+  if (rateRaw !== '' && !(Number(rateRaw) >= 0)) { toast('Enter a valid interest rate'); return false; }
   const old = id ? state.land.find(x => x.id === id) : null;
   const rec = {
     id: id || 'N' + newId(), name,
     location: String(form.elements.location.value || '').trim(),
     date: form.elements.date.value || '',
     cost,
+    rate: rateRaw === '' ? null : Number(rateRaw),
     note: String(form.elements.note.value || '').trim(),
     values: { ...(old ? old.values : {}) },
   };
-  if (current > 0) rec.values[monthKeyNow()] = current;
   if (id) {
     const i = state.land.findIndex(x => x.id === id);
     if (i >= 0) state.land[i] = rec; else state.land.push(rec);
   } else state.land.push(rec);
+  /* keep a worked-out start date, so it survives adding more properties later */
+  const worked = landResolve().find(x => x.l.id === rec.id);
+  if (!rec.date && worked && worked.start) { rec.date = worked.start + '-01'; rec.dateAuto = true; }
+  if (rec.date && !form.elements.date.value) rec.dateAuto = !!rec.dateAuto; else rec.dateAuto = false;
   persist();
   toast(id ? 'Land updated' : 'Land added');
   render();
   return true;
 }
 function deleteLand(id) {
-  if (!confirm('Delete this property and its value history?')) return;
+  if (!confirm('Delete this property?')) return;
   state.land = state.land.filter(x => x.id !== id);
   persist();
   closeSheet();
   toast('Land deleted');
   render();
-}
-
-/* one dialog to record every property's value for a month */
-function landValueInputs(mk) {
-  let carried = false;
-  const html = state.land.map(l => {
-    const exact = l.values && l.values[mk];
-    let v = exact;
-    if (v == null) {
-      const earlier = Object.keys(l.values || {}).filter(k => k < mk).sort();
-      if (earlier.length) { v = l.values[earlier[earlier.length - 1]]; carried = true; }
-    }
-    return `<label>${esc(l.name)}<input type="number" inputmode="decimal" min="0" step="1" data-land-id="${esc(l.id)}" value="${v != null ? v : ''}" placeholder="₹ value"></label>`;
-  }).join('');
-  return (carried ? '<p class="note" style="margin:0">Pre-filled from each property\'s last recorded value. Change what moved and save.</p>' : '') + `<div class="assets-grid">${html}</div>`;
-}
-function openLandValuesDialog() {
-  if (!state.land.length) { toast('Add a property first'); return; }
-  const body = `
-    <label>Month<input type="month" name="month" required value="${monthKeyNow()}"></label>
-    <div id="landInputs">${landValueInputs(monthKeyNow())}</div>
-    <div class="sheet-actions"><span class="grow"></span><button type="submit" class="primary">Save values</button></div>`;
-  openSheet('Record land values', body, {
-    submit: f => {
-      const mk = f.elements.month.value;
-      if (!mk) { toast('Pick a month'); return false; }
-      let n = 0;
-      f.querySelectorAll('input[data-land-id]').forEach(inp => {
-        const l = state.land.find(x => x.id === inp.dataset.landId);
-        if (!l) return;
-        l.values = l.values || {};
-        const v = Number(inp.value);
-        if (inp.value.trim() !== '' && v > 0) { l.values[mk] = v; n++; } else delete l.values[mk];
-      });
-      persist(); toast(n ? `${monthLong(mk)} values saved` : 'Values cleared'); render(); return true;
-    },
-    onChange: (f, e) => {
-      if (e.target.name === 'month' && e.target.value) f.querySelector('#landInputs').innerHTML = landValueInputs(e.target.value);
-    },
-  });
 }
 
 /* ================================================================
@@ -2272,10 +2270,9 @@ function viewGrowth() {
     const inv = sum(pricedLots.map(s => s.invested)), val = sum(pricedLots.map(s => s.qty * stockPrice(s.name)));
     invRows.push(['Stocks', inr(inv), inr(val), signedPct(val / inv - 1), plCls(val - inv)]);
   }
-  const landRows = landSeries();
-  if (landRows.length) {
-    const lastL = landRows[landRows.length - 1], invL = sum(state.land.map(l => l.cost));
-    invRows.push(['Land', inr(invL), inr(lastL.value), signedPct(lastL.value / invL - 1), plCls(lastL.value - invL)]);
+  if (state.land.length) {
+    const lS = landSummary();
+    invRows.push(['Land (simple interest)', inr(lS.principal), inr(lS.value), `${(lS.yieldYr * 100).toFixed(1)}% a yr`, '']);
   }
   const invTable = invRows.length ? `
     <section class="card">
@@ -2284,7 +2281,7 @@ function viewGrowth() {
         <thead><tr><th>Investment</th><th>Put in</th><th>Now / earned</th><th>Return</th></tr></thead>
         <tbody>${invRows.map(x => `<tr><td>${x[0]}</td><td>${x[1]}</td><td>${x[2]}</td><td class="${x[4]}">${x[3]}</td></tr>`).join('')}</tbody>
       </table></div>
-      <p class="note" style="margin:10px 0 0">Deposits and gold loans show the rate they pay (1.5% a month is 18% a year, simple). The others show profit or loss on cost.</p>
+      <p class="note" style="margin:10px 0 0">Deposits, gold loans and land show the rate they pay (1.5% a month is 18% a year, simple). The others show profit or loss on cost.</p>
     </section>` : '';
 
   const assets = `
@@ -2369,12 +2366,29 @@ function avgMonthlySaving(year) {
   return rows.length ? Math.max(0, sum(rows.map(r => r.net)) / rows.length) : 0;
 }
 /* the saved plan, with blanks filled from your own spending and saving */
+const r1 = v => Number((+v).toFixed(1));
+/* what each blank assumption becomes when you leave it empty */
+function retireAutoValues() {
+  const N = window.NOTES || {};
+  const infl = N.cpi || 6;
+  const av = assetValuePts();
+  let ret = 10;
+  if (av && av.months > 0) {
+    const annual = (Math.pow(1 + av.pts / 100, 12 / av.months) - 1) * 100;   // your assets' own growth, per year
+    ret = Math.min(15, Math.max(4, annual));
+  }
+  return { inflation: infl, retPre: r1(ret), retPost: N.fd || 6.75, stepUp: infl };
+}
 function retireParams() {
   const r = state.retire;
   if (!r) return null;
   const y = dataYear();
   const include = r.include || state.assetNames.filter(n => n !== 'NPA');
+  const auto = retireAutoValues();
+  const autoKeys = [];
+  const pick = k => { if (r[k] == null) { autoKeys.push(k); return auto[k]; } return r[k]; };
   return { ...RET_DEFAULT, ...r, include,
+    inflation: pick('inflation'), retPre: pick('retPre'), retPost: pick('retPost'), stepUp: pick('stepUp'), autoKeys,
     monthlySpend: r.monthlySpend != null ? r.monthlySpend : avgMonthlySpend(y),
     monthlySave: r.monthlySave != null ? r.monthlySave : avgMonthlySaving(y) };
 }
@@ -2439,7 +2453,9 @@ function retireBanner() {
   if (!p) return `<button class="banner" data-nav="retire"><span class="b-ic">🏖️</span><span class="b-main"><b>Plan your retirement</b><small>Add your age and goals to see how much you need and the earliest age you could retire.</small></span><span class="b-go">›</span></button>`;
   const c = retireCorpus(p), pl = retirePlan(p, c);
   const ok = pl.coverage >= 1;
-  return `<button class="banner" data-nav="retire"><span class="b-ic">🏖️</span><span class="b-main"><b>${ok ? `On track to retire at ${p.retireAge}` : `Retirement gap at ${p.retireAge}`}</b><small>Need ${short(pl.needed)} · projected ${short(pl.projected)} (${pl.coverage === Infinity ? '∞' : pct(pl.coverage, 0)}). Tap for the full plan.</small></span><span class="b-go">›</span></button>`;
+  const fs = familyParams();
+  const famTxt = fs ? ` · ${covText(familyResult(fs, p).coverage)} after family goals` : '';
+  return `<button class="banner" data-nav="retire"><span class="b-ic">🏖️</span><span class="b-main"><b>${ok ? `On track to retire at ${p.retireAge}` : `Retirement gap at ${p.retireAge}`}</b><small>Need ${short(pl.needed)} · projected ${short(pl.projected)} (${pl.coverage === Infinity ? '∞' : pct(pl.coverage, 0)})${famTxt}. Tap for the full plan.</small></span><span class="b-go">›</span></button>`;
 }
 
 function viewRetire() {
@@ -2452,7 +2468,7 @@ function viewRetire() {
         <h2 style="margin:8px 0 6px;font-size:18px">Plan your retirement</h2>
         <p class="note" style="margin:0 0 14px;text-align:left">Enter your age, when you would like to stop working and what you spend. The planner uses your own balances, savings and spending, and shows how much you need, whether you are on track, the earliest age you could retire, and what happens if returns or inflation differ.</p>
         <button class="primary" data-act="retireSetup">Set up my plan</button>
-      </section>`;
+      </section>${familyCard(null)}`;
   }
   const corpus = retireCorpus(p);
   const pl = retirePlan(p, corpus);
@@ -2462,6 +2478,7 @@ function viewRetire() {
   const extra = pl.gap > 0 && pl.factor > 0 ? pl.gap / (12 * pl.factor) : 0;
   const ok = pl.coverage >= 1;
   const noNeed = pl.needed <= 0;
+  const au = (v, k) => `${r1(v)}%${p.autoKeys.includes(k) ? ' (auto)' : ''}`;
 
   /* status */
   const status = `
@@ -2503,8 +2520,8 @@ function viewRetire() {
         ${kv('Needed from savings today', `${inr(pl.need0 / 12)} a month`)}
         ${kv(`Same, at age ${p.retireAge}`, `${inr(pl.En / 12)} a month`)}
         ${kv('Counted today', `${inr(corpus)} (${p.include.length} assets)`)}
-        ${kv('Saving now', `${inr(p.monthlySave)} a month${state.retire.monthlySave == null ? ' (from your data)' : ''}, rising ${p.stepUp}% a year`)}
-        ${kv('Assumptions', `${p.inflation}% inflation · ${p.retPre}% return before · ${p.retPost}% after`)}
+        ${kv('Saving now', `${inr(p.monthlySave)} a month${state.retire.monthlySave == null ? ' (from your data)' : ''}, rising ${au(p.stepUp, 'stepUp')} a year`)}
+        ${kv('Assumptions', `Inflation ${au(p.inflation, 'inflation')} · return before ${au(p.retPre, 'retPre')} · after ${au(p.retPost, 'retPost')}`)}
         ${kv('First-year withdrawal', pl.wr == null ? '—' : `${(pl.wr * 100).toFixed(1)}% of your corpus`)}
       </ul>
       <p class="note" style="margin:10px 0 0">A first-year withdrawal of about 3–4% of the corpus is the usual comfort range. Planners often use a lower figure in India because of higher inflation.</p>
@@ -2517,8 +2534,8 @@ function viewRetire() {
     <section class="card">
       <div class="card-head"><h2>What if returns or inflation differ?</h2></div>
       <div class="scroll"><table class="tbl">
-        <thead><tr><th>Inflation ↓ · Return →</th>${dR.map(d => `<th>${p.retPre + d}%</th>`).join('')}</tr></thead>
-        <tbody>${dI.map(di => `<tr><td>${p.inflation + di}%</td>${dR.map(dr => cell(retirePlan({ ...p, inflation: p.inflation + di, retPre: p.retPre + dr }, corpus).coverage)).join('')}</tr>`).join('')}</tbody>
+        <thead><tr><th>Inflation ↓ · Return →</th>${dR.map(d => `<th>${r1(p.retPre + d)}%</th>`).join('')}</tr></thead>
+        <tbody>${dI.map(di => `<tr><td>${r1(p.inflation + di)}%</td>${dR.map(dr => cell(retirePlan({ ...p, inflation: p.inflation + di, retPre: p.retPre + dr }, corpus).coverage)).join('')}</tr>`).join('')}</tbody>
       </table></div>
       <p class="note" style="margin:10px 0 0">Each cell shows how much of the money you need your plan reaches. Green is 100% or more, amber 80–100%, red below 80%. Return is the yearly return before retirement.</p>
     </section>`;
@@ -2539,21 +2556,22 @@ function viewRetire() {
   const guide = `
     <section class="card">
       <div class="card-head"><h2>Reality checks</h2></div>
-      ${av ? `<div class="risk"><span>📈</span><div>Your assets changed in value by about <b>${av.pts.toFixed(1)}%</b> over ${av.months} months of ${av.year}, before counting what you saved. Compare that with the ${p.retPre}% before-retirement return this plan assumes.</div></div>` : ''}
+      ${av ? `<div class="risk"><span>📈</span><div>Your assets changed in value by about <b>${av.pts.toFixed(1)}%</b> over ${av.months} months of ${av.year}, before counting what you saved. Compare that with the ${r1(p.retPre)}% before-retirement return this plan assumes.</div></div>` : ''}
       <div class="risk"><span>🧾</span><div>India's retail inflation was <b>${(window.NOTES && window.NOTES.cpi) || 6}%</b> in late 2026. Spending that doubles every 12 years or so is why the plan inflates your expenses.</div></div>
-      <div class="risk"><span>🏦</span><div>Bank FDs pay about 6.6–8.25% right now, so a ${p.retPost}% return after retirement is roughly a deposit-like, low-risk outcome.</div></div>
+      <div class="risk"><span>🏦</span><div>Bank FDs pay about 6.6–8.25% right now, so a ${r1(p.retPost)}% return after retirement is roughly a deposit-like, low-risk outcome.</div></div>
       <div class="risk"><span>📉</span><div>Markets fell 8–10% in the first half of 2026 before recovering. If that happens just after you retire, withdrawing from a falling portfolio hurts most. Many people keep two to three years of spending in deposits or liquid funds at that point.</div></div>
       <div class="risk"><span>⚠️</span><div>Not included: income tax, health costs and insurance, one-off goals (a home, a wedding, education), and any loan repayments. Land is counted in full if ticked in your plan, but it can be slow to sell.</div></div>
       <p class="note" style="margin:10px 0 0">The plan is a what-if tool built on assumptions you set, not a forecast or financial advice. Revisit it each year when new balances come in.</p>
     </section>`;
 
-  return `${back}${status}${chart}${how}${grid}${ages}${guide}`;
+  return `${back}${status}${familyCard(p)}${chart}${how}${grid}${ages}${guide}`;
 }
 
 function openRetireDialog() {
-  const cur = state.retire ? { ...RET_DEFAULT, ...state.retire } : { ...RET_DEFAULT };
+  const cur = state.retire ? { ...RET_DEFAULT, ...state.retire } : { ...RET_DEFAULT, inflation: null, retPre: null, retPost: null, stepUp: null };
   const y = dataYear();
   const autoSpend = Math.round(avgMonthlySpend(y)), autoSave = Math.round(avgMonthlySaving(y));
+  const AU = retireAutoValues();
   const include = cur.include || state.assetNames.filter(n => n !== 'NPA');
   const av = assetValuePts();
   const num = (name, label, val, attrs = '') => `<label>${label}<input name="${name}" type="number" inputmode="decimal" step="any" ${attrs} value="${val == null ? '' : esc(val)}"></label>`;
@@ -2573,12 +2591,12 @@ function openRetireDialog() {
         ${num('monthlySave', 'Saving a month now (₹)', cur.monthlySave, `min="0" placeholder="Auto ${autoSave.toLocaleString('en-IN')}"`)}
       </div>
       <div class="inline3">
-        ${num('inflation', 'Inflation %', cur.inflation, 'min="0" max="20" required')}
-        ${num('retPre', 'Return before %', cur.retPre, 'min="0" max="30" required')}
-        ${num('retPost', 'Return after %', cur.retPost, 'min="0" max="30" required')}
+        ${num('inflation', 'Inflation %', cur.inflation, `min="0" max="20" placeholder="Auto ${r1(AU.inflation)}"`)}
+        ${num('retPre', 'Return before %', cur.retPre, `min="0" max="30" placeholder="Auto ${r1(AU.retPre)}"`)}
+        ${num('retPost', 'Return after %', cur.retPost, `min="0" max="30" placeholder="Auto ${r1(AU.retPost)}"`)}
       </div>
-      ${num('stepUp', 'Increase your saving each year by (%)', cur.stepUp, 'min="0" max="30" required')}
-      <p class="note" style="margin:0">Leave spending or saving blank to use your own averages from the app (₹${autoSpend.toLocaleString('en-IN')} spent and ₹${autoSave.toLocaleString('en-IN')} saved a month in ${y}).${av ? ` Your assets grew about ${av.pts.toFixed(1)}% in value in ${av.year}, before saving.` : ''}</p>
+      ${num('stepUp', 'Saving rises each year by (%)', cur.stepUp, `min="0" max="30" placeholder="Auto ${r1(AU.stepUp)}"`)}
+      <p class="note" style="margin:0">Leave a field blank and it is worked out from your own data: spending and saving from your Daily entries (₹${autoSpend.toLocaleString('en-IN')} and ₹${autoSave.toLocaleString('en-IN')} a month in ${y}), inflation from India's latest CPI, the return before retirement from how fast your assets grew in value${av ? ` (about ${av.pts.toFixed(1)}% over ${av.months} months of ${av.year}, kept between 4% and 15%)` : ''}, the return after retirement from a bank FD rate, and the yearly saving rise from inflation.</p>
       <div>
         <div class="sub" style="margin:0 0 8px">Count these toward retirement</div>
         <div class="chkgrid">${state.assetNames.map(n => `<label class="check"><input type="checkbox" data-inc="${esc(n)}" ${include.includes(n) ? 'checked' : ''}><span>${esc(n)}</span></label>`).join('')}</div>
@@ -2586,6 +2604,7 @@ function openRetireDialog() {
     </div>
     <div class="sheet-actions">
       ${state.retire ? '<button type="button" class="danger" data-sheet-act="reset">Remove plan</button>' : ''}
+      <button type="button" class="ghost" data-sheet-act="auto">Auto-fill blanks</button>
       <span class="grow"></span>
       <button type="submit" class="primary">${state.retire ? 'Save plan' : 'Create plan'}</button>
     </div>`;
@@ -2593,6 +2612,7 @@ function openRetireDialog() {
     submit: f => {
       const g = n => f.elements[n].value.trim();
       const n = k => Number(g(k));
+      const opt = k => (g(k) === '' ? null : n(k));
       const age = n('age'), retireAge = n('retireAge'), lifeAge = n('lifeAge');
       if (!(age >= 18 && age <= 90)) { toast('Enter your current age'); return false; }
       if (!(retireAge >= age)) { toast('Retirement age cannot be below your age'); return false; }
@@ -2601,16 +2621,215 @@ function openRetireDialog() {
       if (!inc.length) { toast('Tick at least one asset'); return false; }
       state.retire = {
         age, retireAge, lifeAge,
-        monthlySpend: g('monthlySpend') === '' ? null : n('monthlySpend'),
-        spendPct: n('spendPct') || 100, otherIncome: n('otherIncome') || 0,
-        monthlySave: g('monthlySave') === '' ? null : n('monthlySave'),
-        inflation: n('inflation'), retPre: n('retPre'), retPost: n('retPost'), stepUp: n('stepUp') || 0,
+        monthlySpend: opt('monthlySpend'), spendPct: n('spendPct') || 100, otherIncome: n('otherIncome') || 0,
+        monthlySave: opt('monthlySave'),
+        inflation: opt('inflation'), retPre: opt('retPre'), retPost: opt('retPost'), stepUp: opt('stepUp'),
         include: inc,
       };
       persist(); toast('Retirement plan saved'); render(); return true;
     },
-    actions: { reset: () => { if (!confirm('Remove your retirement plan?')) return; state.retire = null; persist(); closeSheet(); toast('Plan removed'); render(); } },
+    actions: {
+      auto: f => { ['monthlySpend', 'monthlySave', 'inflation', 'retPre', 'retPost', 'stepUp'].forEach(k => { f.elements[k].value = ''; }); },
+      reset: () => { if (!confirm('Remove your retirement plan?')) return; state.retire = null; persist(); closeSheet(); toast('Plan removed'); render(); },
+    },
   });
+}
+
+/* ================================================================
+   Family goals: children's school, MBBS and marriage, taken from the retirement corpus
+   (ported from the Family Expense Planner artifact)
+   ================================================================ */
+const FAMILY_DEFAULT = {
+  dAge: 13, sAge: 6, dSchoolYears: 5, sSchoolYears: 12,
+  schoolFee: 150000, schoolInfl: 8,
+  govtFee: 200000, privateFee: 2000000, eduInfl: 8, course: 5.5,
+  dPlan: 'govt', sPlan: 'govt',
+  dMarCost: 1500000, sMarCost: 1500000, dMarAge: 25, sMarAge: 28, marInfl: 6,
+};
+const FAMILY_NUMS = Object.keys(FAMILY_DEFAULT).filter(k => !['dPlan', 'sPlan'].includes(k));
+
+function familyParams() {
+  const f = state.family;
+  if (f && f.on === false) return null;
+  return { ...FAMILY_DEFAULT, ...(f || {}) };
+}
+/* a cost that starts `startYear` years from now and runs `duration` years, inflated from today's value */
+function spanParts(startYear, duration, base, inflPct) {
+  const r = 1 + inflPct / 100, parts = [], n = Math.ceil(duration);
+  for (let i = 0; i < n; i++) {
+    const frac = Math.min(1, duration - i);
+    parts.push({ t: startYear + i, cost: frac * base * Math.pow(r, startYear + i) });
+  }
+  return parts;
+}
+/* fields you can leave blank; each one is worked out from the rest of the app */
+const FAMILY_AUTO = ['dSchoolYears', 'sSchoolYears', 'schoolFee', 'schoolInfl', 'eduInfl', 'marInfl'];
+const monthAddKey = (mk, d) => { const [y, m] = mk.split('-').map(Number); const t = y * 12 + (m - 1) + d; return `${Math.floor(t / 12)}-${pad((t % 12) + 1)}`; };
+/* yearly Education spending from Daily entries (trailing 12 months of whatever you have recorded) */
+function annualEducationSpend() {
+  const months = state.tx.map(t => t.date.slice(0, 7)).sort();
+  if (!months.length) return null;
+  const last = months[months.length - 1];
+  const wStart = monthAddKey(last, -11);
+  const start = months[0] > wStart ? months[0] : wStart;
+  const span = monthDiff(start, last) + 1;
+  const total = sum(state.tx.filter(t => t.type === 'expense' && t.cat === 'Education' && t.date.slice(0, 7) >= start && t.date.slice(0, 7) <= last).map(t => t.amount));
+  return total > 0 ? { annual: (total / span) * 12, total, span } : null;
+}
+function resolveFamily(raw, p) {
+  const f = { ...FAMILY_DEFAULT };
+  Object.keys(FAMILY_DEFAULT).forEach(k => { if (raw[k] != null && raw[k] !== '') f[k] = raw[k]; });
+  const blank = k => raw[k] == null || raw[k] === '';
+  const notes = [];
+  const base = p ? p.inflation : ((window.NOTES && window.NOTES.cpi) || 6);
+  if (blank('dSchoolYears')) f.dSchoolYears = Math.max(0, 18 - f.dAge);
+  if (blank('sSchoolYears')) f.sSchoolYears = Math.max(0, 18 - f.sAge);
+  if (blank('dSchoolYears') || blank('sSchoolYears')) notes.push(`School years left: ${f.dSchoolYears} for your daughter and ${f.sSchoolYears} for your son, counted to age 18.`);
+  if (blank('schoolFee')) {
+    const e = annualEducationSpend();
+    const kids = Math.max(1, (f.dSchoolYears > 0 ? 1 : 0) + (f.sSchoolYears > 0 ? 1 : 0));
+    if (e) {
+      f.schoolFee = e.annual / kids;
+      notes.push(`School fees ${inr(f.schoolFee)} a year per child: your Education spending is ${inr(e.annual)} a year (from ${e.span} month${e.span === 1 ? '' : 's'} of Daily entries), shared across ${kids} child${kids === 1 ? '' : 'ren'}.`);
+    } else notes.push(`No Education spending found in Daily, so school fees use ${inr(f.schoolFee)} a year.`);
+  }
+  const infl = [];
+  if (blank('schoolInfl')) { f.schoolInfl = base + 2; infl.push(`school fees ${r1(f.schoolInfl)}%`); }
+  if (blank('eduInfl')) { f.eduInfl = base + 2; infl.push(`MBBS ${r1(f.eduInfl)}%`); }
+  if (blank('marInfl')) { f.marInfl = base; infl.push(`marriage ${r1(f.marInfl)}%`); }
+  if (infl.length) notes.push(`Inflation (${infl.join(', ')}) is based on ${p ? "your plan's inflation" : "India's latest CPI"} of ${r1(base)}%, with education 2 points higher.`);
+  return { s: f, notes };
+}
+function familyCosts(s) {
+  const year = new Date().getFullYear();
+  const mbbs = plan => (plan === 'private' ? s.privateFee : s.govtFee);
+  const mk = (name, when, parts) => ({ name, when, parts, cost: sum(parts.map(x => x.cost)) });
+  const marry = (cost, age, marAge) => { const t = Math.max(0, marAge - age); return [{ t, cost: cost * Math.pow(1 + s.marInfl / 100, t) }]; };
+  const dS = Math.round(s.dSchoolYears), sS = Math.round(s.sSchoolYears), c = Math.ceil(s.course);
+  return [
+    mk("Daughter's school", `${year}–${year + dS}`, spanParts(0, s.dSchoolYears, s.schoolFee, s.schoolInfl)),
+    mk(`Daughter's ${s.dPlan === 'private' ? 'private' : 'govt'} MBBS`, `${year + dS}–${year + dS + c}`, spanParts(s.dSchoolYears, s.course, mbbs(s.dPlan), s.eduInfl)),
+    mk("Daughter's marriage (from corpus)", `~${year + Math.max(0, s.dMarAge - s.dAge)}`, marry(s.dMarCost, s.dAge, s.dMarAge)),
+    mk("Son's school", `${year}–${year + sS}`, spanParts(0, s.sSchoolYears, s.schoolFee, s.schoolInfl)),
+    mk(`Son's ${s.sPlan === 'private' ? 'private' : 'govt'} MBBS`, `${year + sS}–${year + sS + c}`, spanParts(s.sSchoolYears, s.course, mbbs(s.sPlan), s.eduInfl)),
+    mk("Son's marriage (from corpus)", `~${year + Math.max(0, s.sMarAge - s.sAge)}`, marry(s.sMarCost, s.sAge, s.sMarAge)),
+  ];
+}
+function familyResult(raw, p) {
+  const res = resolveFamily(raw, p);
+  const items = familyCosts(res.s);
+  const total = sum(items.map(i => i.cost));
+  const out = { items, total, notes: res.notes };
+  if (p) {
+    const corpus = retireCorpus(p);
+    const pl = retirePlan(p, corpus);
+    out.pl = pl;
+    out.coverageBefore = pl.needed > 0 ? pl.projected / pl.needed : Infinity;
+    out.coverage = pl.needed > 0 ? (pl.projected - total) / pl.needed : Infinity;
+    out.left = pl.projected - total;
+    /* the stricter view: money paid out early would otherwise have kept compounding until retirement */
+    const rpre = p.retPre / 100, rpost = p.retPost / 100;
+    out.impact = sum(items.flatMap(i => i.parts).map(x => (x.t <= pl.n ? x.cost * Math.pow(1 + rpre, pl.n - x.t) : x.cost / Math.pow(1 + rpost, x.t - pl.n))));
+    out.coverageAdj = pl.needed > 0 ? (pl.projected - out.impact) / pl.needed : Infinity;
+  }
+  return out;
+}
+const covText = c => (c === Infinity ? '∞' : pct(c, 0));
+const covCls = c => (c >= 1 ? 'pos' : c >= 0.8 ? 'amber' : 'neg');
+
+function familyCard(p) {
+  const s = familyParams();
+  if (!s) {
+    return `<section class="card"><div class="card-head"><h2>Family goals</h2></div>
+      <p class="muted" style="margin:0 0 12px">Add your children's school fees, MBBS and marriage costs to see how they change your retirement coverage.</p>
+      <button class="primary" data-act="familySetup">Add family goals</button></section>`;
+  }
+  const r = familyResult(s, p);
+  const rows = r.items.map(i => `<tr><td>${esc(i.name)}</td><td>${esc(i.when)}</td><td>${short(i.cost)}</td></tr>`).join('');
+  return `
+    <section class="card">
+      <div class="card-head"><h2>Family goals</h2><button class="ghost" data-act="familySetup">Edit</button></div>
+      <div class="stats" style="margin-bottom:12px">
+        ${kpi('One-time family costs', short(r.total), 'In future rupees')}
+        ${kpi('Coverage after costs', p ? covText(r.coverage) : '—', p ? `Before: ${covText(r.coverageBefore)}` : 'Set up your plan first', p ? covCls(r.coverage) : '')}
+        ${kpi('Corpus left', p ? short(r.left) : '—', 'After these costs', p ? (r.left >= 0 ? 'pos' : 'neg') : '')}
+        ${kpi('Counting lost growth', p ? covText(r.coverageAdj) : '—', 'Strict view', p ? covCls(r.coverageAdj) : '')}
+      </div>
+      <div class="scroll"><table class="tbl">
+        <thead><tr><th>Item</th><th>Timing</th><th>Future cost</th></tr></thead>
+        <tbody>${rows}<tr class="sel"><td><b>Total</b></td><td></td><td><b>${short(r.total)}</b></td></tr></tbody>
+      </table></div>
+      ${r.notes.length ? `<div class="risk" style="margin:12px 0 0"><span>🧮</span><div><b>Worked out from your data</b><br>${r.notes.map(esc).join('<br>')}</div></div>` : ''}
+      <p class="note" style="margin:10px 0 0">Costs are inflated from today's value to the year they are paid. Each is deducted from your projected corpus${p ? ` of ${short(r.pl.projected)}` : ''}, and the plan's needed corpus${p ? ` of ${short(r.pl.needed)}` : ''} comes from your retirement plan. "Counting lost growth" is stricter: money paid out early would otherwise have kept compounding${p ? ` until age ${p.retireAge}` : ''}.</p>
+    </section>`;
+}
+
+function readFamilyForm(f) {
+  const out = {};
+  FAMILY_NUMS.forEach(k => {
+    const raw = f.elements[k].value.trim();
+    const v = parseFloat(raw);
+    out[k] = raw === '' || isNaN(v) ? (FAMILY_AUTO.includes(k) ? null : FAMILY_DEFAULT[k]) : v;
+  });
+  out.dPlan = f.elements.dPlan.value;
+  out.sPlan = f.elements.sPlan.value;
+  return out;
+}
+function openFamilyDialog() {
+  const cur = { ...FAMILY_DEFAULT, ...(state.family || {}) };
+  const p = retireParams();
+  const A = resolveFamily({ ...FAMILY_DEFAULT, ...Object.fromEntries(FAMILY_AUTO.map(k => [k, null])), dAge: cur.dAge, sAge: cur.sAge }, p).s;
+  const autoTxt = {
+    dSchoolYears: A.dSchoolYears, sSchoolYears: A.sSchoolYears, schoolFee: '₹' + Math.round(A.schoolFee).toLocaleString('en-IN'),
+    schoolInfl: r1(A.schoolInfl) + '%', eduInfl: r1(A.eduInfl) + '%', marInfl: r1(A.marInfl) + '%',
+  };
+  const n = (name, label, step = 'any', extra = '') => {
+    const auto = FAMILY_AUTO.includes(name);
+    return `<label>${label}<input name="${name}" type="number" inputmode="decimal" step="${step}" ${extra} value="${cur[name] == null ? '' : esc(cur[name])}"${auto ? ` placeholder="Auto ${autoTxt[name]}"` : ''}></label>`;
+  };
+  const plan = (name, label) => `<label>${label}<select name="${name}"><option value="govt" ${cur[name] === 'govt' ? 'selected' : ''}>Government</option><option value="private" ${cur[name] === 'private' ? 'selected' : ''}>Private</option></select></label>`;
+  const body = `
+    <div class="preview" id="famPreview" style="margin:0"></div>
+    <p class="note" style="margin:0">Clear a field and it is worked out from your data (shown as "Auto"): school years from the child's age, school fees from your Education spending, inflation from the latest CPI.</p>
+    <div class="sub" style="margin:4px 0 0">Family</div>
+    <div class="inline" style="grid-template-columns:1fr 1fr">
+      ${n('dAge', "Daughter's age", 1, 'min="0" max="40"')}${n('sAge', "Son's age", 1, 'min="0" max="40"')}
+      ${n('dSchoolYears', "Daughter's years left in school", 0.5, 'min="0" max="20"')}${n('sSchoolYears', "Son's years left in school", 0.5, 'min="0" max="20"')}
+    </div>
+    <div class="sub" style="margin:4px 0 0">Costs in today's rupees</div>
+    <div class="inline" style="grid-template-columns:1fr 1fr">
+      ${n('schoolFee', 'School fees a year, per child (₹)', 1000)}${n('schoolInfl', 'School fee inflation (%)', 0.5)}
+      ${n('govtFee', 'Govt MBBS a year, all-in (₹)', 10000)}${n('privateFee', 'Private MBBS a year, all-in (₹)', 10000)}
+      ${n('eduInfl', 'Education inflation (%)', 0.5)}${n('course', 'MBBS length (years)', 0.5)}
+      ${plan('dPlan', "Daughter's MBBS")}${plan('sPlan', "Son's MBBS")}
+      ${n('dMarCost', 'Marriage cost, daughter (₹)', 100000)}${n('sMarCost', 'Marriage cost, son (₹)', 100000)}
+      ${n('dMarAge', "Daughter's marriage age", 1, 'min="18" max="40"')}${n('sMarAge', "Son's marriage age", 1, 'min="18" max="40"')}
+      ${n('marInfl', 'Marriage inflation (%)', 0.5)}
+    </div>
+    <div class="sheet-actions" style="flex-wrap:wrap">
+      <button type="button" class="danger" data-sheet-act="off">Turn off</button>
+      <button type="button" class="ghost" data-sheet-act="auto">Auto-fill blanks</button>
+      <button type="button" class="ghost" data-sheet-act="reset">My original figures</button>
+      <span class="grow"></span>
+      <button type="submit" class="primary">Save</button>
+    </div>`;
+  const refresh = f => {
+    const el = f.querySelector('#famPreview');
+    const pp = retireParams();
+    const r = familyResult(readFamilyForm(f), pp);
+    el.innerHTML = `<div><span>Total family costs</span><b>${short(r.total)}</b></div><div><span>Coverage after</span><b class="${pp ? covCls(r.coverage) : ''}">${pp ? covText(r.coverage) : '—'}</b></div><div><span>Before</span><b>${pp ? covText(r.coverageBefore) : '—'}</b></div>`;
+  };
+  const form = openSheet('Family goals', body, {
+    submit: f => { state.family = { ...readFamilyForm(f), on: true }; persist(); toast('Family goals saved'); render(); return true; },
+    onInput: f => refresh(f),
+    onChange: f => refresh(f),
+    actions: {
+      auto: f => { FAMILY_AUTO.forEach(k => { f.elements[k].value = ''; }); refresh(f); },
+      reset: f => { FAMILY_NUMS.forEach(k => { f.elements[k].value = FAMILY_DEFAULT[k]; }); f.elements.dPlan.value = FAMILY_DEFAULT.dPlan; f.elements.sPlan.value = FAMILY_DEFAULT.sPlan; refresh(f); },
+      off: () => { state.family = { ...(state.family || {}), on: false }; persist(); closeSheet(); toast('Family goals turned off'); render(); },
+    },
+  });
+  refresh(form);
 }
 
 function viewSettings() {
@@ -3100,7 +3319,7 @@ const ACTIONS = {
   stockPrices: () => openStockPricesDialog(),
   newLand: () => openLandDialog(null),
   retireSetup: () => openRetireDialog(),
-  landValues: () => openLandValuesDialog(),
+  familySetup: () => openFamilyDialog(),
   goldRate: () => openGoldRateDialog(),
   dayEntry: () => openDayDialog(),
   downloadDaily,
