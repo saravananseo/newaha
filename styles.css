@@ -588,3 +588,52 @@ details[open] .chev{transform:rotate(180deg)}
 .tbl.tight th,.tbl.tight td{padding:10px 3px;font-size:12.5px}
 .tbl.tight th{font-size:10.5px;letter-spacing:.04em}
 .tbl.tight td:first-child{white-space:nowrap}
+
+/* ===================== AHA investment switcher ===================== */
+.inv-switch{position:relative;margin:2px 0 14px;padding:12px 0 8px;border-radius:18px;overflow:hidden;
+  background:radial-gradient(120% 95% at 50% 0%,#221d10 0%,#0c0c0e 55%,#050506 100%);
+  border:1px solid rgba(255,255,255,.07);box-shadow:0 10px 28px rgba(0,0,0,.32);}
+.inv-switch::before{content:'';position:absolute;left:50%;top:-45%;width:78%;height:85%;transform:translateX(-50%);
+  background:radial-gradient(closest-side,rgba(245,197,66,.20),transparent);pointer-events:none;}
+.inv-stage{position:relative;height:176px;max-width:470px;margin:0 auto;touch-action:pan-y;
+  user-select:none;-webkit-user-select:none;}
+.inv-card{position:absolute;top:50%;left:50%;display:flex;flex-direction:column;align-items:center;justify-content:space-between;
+  padding:9px 3px 8px;border-radius:14px;cursor:pointer;color:var(--card-fg,#fff);font-family:inherit;
+  background:var(--card-bg);border:1px solid var(--card-accent);border-color:color-mix(in srgb,var(--card-accent) 38%,transparent);
+  -webkit-tap-highlight-color:transparent;overflow:hidden;
+  transition:left .45s cubic-bezier(.2,.8,.2,1),width .45s cubic-bezier(.2,.8,.2,1),height .45s cubic-bezier(.2,.8,.2,1),
+    transform .45s cubic-bezier(.2,.8,.2,1),opacity .35s ease,filter .35s ease,box-shadow .35s ease;}
+.inv-card::after{content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:linear-gradient(115deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,0) 38%);}
+.inv-card .ic-label{font-weight:600;letter-spacing:.3px;line-height:1.1;transition:font-size .45s;}
+.inv-card .ic-art{display:block;width:72%;aspect-ratio:1/1;transition:width .45s;}
+.inv-card[data-pos="0"] .ic-art{width:80%;}
+.inv-card .ic-art svg{display:block;width:100%;height:100%;filter:drop-shadow(0 3px 5px rgba(0,0,0,.35));}
+.inv-card .ic-val{font-weight:600;line-height:1;opacity:.92;white-space:nowrap;transition:font-size .45s;}
+
+.inv-card[data-pos="0"]{left:50%;width:29%;height:156px;transform:translate(-50%,-50%);z-index:5;
+  box-shadow:0 0 0 1.5px var(--card-accent),0 0 26px var(--card-glow),0 14px 26px rgba(0,0,0,.5);}
+.inv-card[data-pos="0"] .ic-label{font-size:13px;}
+.inv-card[data-pos="0"] .ic-val{font-size:11px;}
+.inv-card[data-pos="1"]{left:73.5%;width:22%;height:128px;transform:translate(-50%,-50%) perspective(520px) rotateY(20deg);z-index:3;filter:brightness(.72);}
+.inv-card[data-pos="-1"]{left:26.5%;width:22%;height:128px;transform:translate(-50%,-50%) perspective(520px) rotateY(-20deg);z-index:3;filter:brightness(.72);}
+.inv-card[data-pos="2"]{left:91.5%;width:17.5%;height:104px;transform:translate(-50%,-50%) perspective(520px) rotateY(28deg);z-index:2;filter:brightness(.55);}
+.inv-card[data-pos="-2"]{left:8.5%;width:17.5%;height:104px;transform:translate(-50%,-50%) perspective(520px) rotateY(-28deg);z-index:2;filter:brightness(.55);}
+.inv-card[data-pos="1"] .ic-label,.inv-card[data-pos="-1"] .ic-label{font-size:10.5px;}
+.inv-card[data-pos="1"] .ic-val,.inv-card[data-pos="-1"] .ic-val{font-size:8.5px;}
+.inv-card[data-pos="2"] .ic-label,.inv-card[data-pos="-2"] .ic-label{font-size:9px;}
+.inv-card[data-pos="2"] .ic-val,.inv-card[data-pos="-2"] .ic-val{font-size:7.5px;}
+
+.inv-dots{display:flex;justify-content:center;gap:7px;margin-top:2px;padding-bottom:2px;}
+.inv-dot{width:6px;height:6px;border-radius:3px;border:none;padding:0;background:rgba(255,255,255,.22);cursor:pointer;
+  transition:width .3s,background .3s;}
+.inv-dot.on{width:20px;background:var(--card-accent);}
+.inv-panel.fade{animation:invFade .32s ease}
+@keyframes invFade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.inv-card,.inv-dot{transition:none}.inv-panel.fade{animation:none}}
+
+/* live, read-only copy: nothing synced can be edited here */
+body[data-live] .fab,body[data-live] [data-act="newTx"],body[data-live] [data-act="dayEntry"],body[data-live] [data-act="newLoan"],
+body[data-live] [data-act="newFD"],body[data-live] [data-act="newGold"],body[data-live] [data-act="recordAssets"],
+body[data-live] [data-act="fdMarkAll"],body[data-live] [data-act="importPick"],body[data-live] .card:has([data-act="reset"]){display:none}
+pre.rule{white-space:pre-wrap;word-break:break-all;background:var(--field);border-radius:14px;padding:12px;font-size:12px;margin:0 0 10px;user-select:all}

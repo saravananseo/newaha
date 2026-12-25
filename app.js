@@ -5,7 +5,7 @@
    Constants
    ================================================================ */
 const SEED = window.SEED;
-const STORE_KEY = 'cashflow-pwa:v1';
+const STORE_KEY = 'cashflow-live:v1';
 const CATS = {
   income: ['Salary', 'Interest', 'Dividend', 'Hedging', 'Others'],
   expense: ['Food', 'Cloths', 'Medical', 'Travel', 'Education', 'Rent', 'Others'],
@@ -21,7 +21,7 @@ let EXPENSE_COLOR = '#ff8c82';
 const DAY = 86400000;
 
 /* ---- theme (dark / light) ---- */
-const THEME_KEY = 'cashflow-pwa:theme';
+const THEME_KEY = 'cashflow-live:theme';
 const THEMES = {
   dark: {
     income: '#7ee8a8', expense: '#ff8c82', meta: '#06130e',
@@ -72,7 +72,7 @@ const compact = n => {
 };
 const short = n => { const a = Math.abs(n), s = n < 0 ? '−' : ''; if (a >= 1e7) return s + '₹' + (a / 1e7).toFixed(2) + ' Cr'; if (a >= 1e5) return s + '₹' + (a / 1e5).toFixed(2) + ' L'; return inr(n); };
 const pct = (x, dec = 1) => (isFinite(x) ? (x * 100).toFixed(dec) + '%' : '—');
-const fmtDate = s => { const d = parseISO(s); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
+const fmtDate = s => { if (!s) return '—'; const d = parseISO(s); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
 const decimalsFor = n => (Number(n) % 1 ? 2 : 0);
 const niceMax = v => {
   const e = Math.pow(10, Math.floor(Math.log10(v)));
@@ -143,6 +143,13 @@ function fdInfo(F, year) {
   const inYear = ev.filter(d => d.getFullYear() === year);
   const recYear = inYear.filter(d => R[ymKey(d)]);
   const pending = ev.length - got.length;
+  if (F.ticks) {   // count every month ticked in AHA, exactly as AHA does
+    const keys = Object.keys(R);
+    const ticked = keys.filter(k => +k.slice(0, 4) === year).map(k => new Date(+k.slice(0, 4), +k.slice(5, 7) - 1, 1));
+    const due = ev.filter(d => !R[ymKey(d)]).length;
+    return { closed: !!F.release, months: ev.length, perMonth, R, received: keys.length, pending: due, pendingAmt: due * perMonth,
+      interest: perMonth * keys.length, inYear, recYear: ticked, interestYear: perMonth * ticked.length };
+  }
   return {
     closed: !!F.release, months: ev.length, perMonth, R,
     received: got.length, pending, pendingAmt: pending * perMonth,
@@ -187,7 +194,7 @@ function seedState() {
     stockPrices: {},
     land: [],
     retire: null,
-    family: null,
+    family: { on: false },
   };
 }
 function loadState() {
@@ -229,7 +236,7 @@ const ui = {
   loanFilter: 'all',
   loanQuery: '',
   monthSel: null,
-  investTab: 'fds',
+  investTab: (() => { try { return localStorage.getItem('cashflow-pwa:invest') || 'fds'; } catch (e) { return 'fds'; } })(),
   up: { type: 'daily', year: SEED.meta.year, rows: null, fileName: '', sheet: '', replace: false },
 };
 
@@ -688,7 +695,7 @@ function viewLedger() {
     <div class="toolrow" style="margin-top:0"><button class="ghost" data-act="dayEntry">+ Day entry</button><button class="ghost" data-act="downloadDaily">⬇ Download</button></div>
     <div class="summary" id="ledgerSummary"></div>
     <div id="ledgerList"></div>
-    <p class="note">Tap any entry to edit it. Use the + button to add one.</p>`;
+    <p class="note">Entries come from AHA. Add or edit them there.</p>`;
 }
 
 function filteredTx() {
@@ -800,7 +807,7 @@ function viewAssets() {
         </div>
       </div>
     </section>
-    <p class="note">Values are month-end balances from your workbook and anything you record here. Gold Loan counts the capital you have lent out.</p>`;
+    <p class="note">Values are the month-end balances saved in AHA. Gold Loan counts the capital you have lent out.</p>`;
 }
 
 function loanListParts() {
@@ -862,7 +869,7 @@ function viewLoans() {
       <button class="primary" data-act="newLoan">+ Add loan</button>
     </div>
     <div id="loanList">${loanListHTML()}</div>
-    <p class="note">Interest is capital × monthly rate × months. A part month counts once it passes 5 days, as in your workbook. Open loans accrue up to today.</p>`;
+    <p class="note">Interest is capital × monthly rate × months. A part month counts once it passes 5 days. Open loans accrue up to today.</p>`;
 }
 
 function fdStrip(F, year) {
@@ -872,10 +879,11 @@ function fdStrip(F, year) {
   for (let m = 0; m < 12; m++) {
     const key = `${year}-${pad(m + 1)}`;
     const ev = I.inYear.find(d => d.getMonth() === m);
-    const got = !!(ev && I.R[key]);
+    const got = !!(I.R[key] && (ev || F.ticks));
     const isRel = rel && rel.getFullYear() === year && rel.getMonth() === m;
     let cls = 'idle', tip = `${MON_LONG[m]}: no interest due`;
     if (ev) { cls = got ? 'tick' : 'pending'; tip = `${MON_LONG[m]}: ${got ? 'received. Tap to unmark' : 'pending. Tap when you receive it'}`; }
+    if (!ev && got) { cls = 'tick'; tip = `${MON_LONG[m]}: received`; }
     if (isRel && (got || !ev)) cls = 'star';
     html += `<span class="mc${ev ? ' act' : ''}"${ev ? ` data-fdmark="${esc(F.id)}|${key}" role="button"` : ''} aria-label="${esc(tip)}" title="${esc(tip)}"><i class="${cls}">${MON[m][0]}</i></span>`;
   }
@@ -930,7 +938,7 @@ function viewFDs() {
         : '<p class="muted">No interest marked as received in this year.</p>'}
     </section>
     <div class="toolrow">
-      <span class="muted" style="font-size:13px">Tap a month dot to mark interest received</span>
+      <span class="muted" style="font-size:13px">Month ticks come from AHA</span>
       <button class="primary" data-act="newFD">+ Add FD</button>
     </div>
     ${rows.length ? rows.map(r => fdCardHTML(r.F)).join('') : '<div class="card empty">No fixed deposits yet.</div>'}
@@ -938,6 +946,7 @@ function viewFDs() {
 }
 
 function openFDDialog(F) {
+  if (liveGuard()) return;
   const isNew = !F;
   const d = F || { given: todayISO(), capital: '', rate: 0.015, release: '' };
   const I = F ? fdInfo(F, ui.year) : null;
@@ -1086,13 +1095,117 @@ const labelsOf = n => range(1, n).map(String);
 /* ================================================================
    Invest view (Fixed deposits · Gold · Gold loans)
    ================================================================ */
-function viewInvest() {
-  const tabs = [['fds', 'Fixed deposits'], ['gold', 'Gold'], ['stocks', 'Stocks'], ['land', 'Land'], ['loans', 'Gold loans']];
-  const chips = tabs.map(([v, l]) => `<button class="chip" data-set="investTab" data-value="${v}" aria-pressed="${ui.investTab === v}">${l}</button>`).join('');
-  const bodies = { gold: viewGold, stocks: viewStocks, land: viewLand, loans: viewLoans };
-  const body = (bodies[ui.investTab] || viewFDs)();
-  return `<div class="hscroll" role="group" aria-label="Investments">${chips}</div>${body}`;
+/* ================================================================
+   Invest view with AHA's rotating card switcher
+   ================================================================ */
+const INV_CARDS = [
+  { key: 'fds', label: 'FD', accent: '#4da3ff', glow: 'rgba(77,163,255,.50)', fg: '#ffffff', bg: 'linear-gradient(160deg,#10305f 0%,#09152d 100%)' },
+  { key: 'gold', label: 'Gold', accent: '#f5c542', glow: 'rgba(245,197,66,.60)', fg: '#2b1b00', bg: 'linear-gradient(160deg,#f9df8a 0%,#e0aa30 48%,#b27a1c 100%)' },
+  { key: 'land', label: 'Land', accent: '#3ddc97', glow: 'rgba(61,220,151,.45)', fg: '#ffffff', bg: 'linear-gradient(160deg,#0f4a38 0%,#06241b 100%)' },
+  { key: 'loans', label: 'Gold Loan', accent: '#ff9d4d', glow: 'rgba(255,157,77,.50)', fg: '#ffffff', bg: 'linear-gradient(160deg,#6a3510 0%,#2b1407 100%)' },
+  { key: 'stocks', label: 'Stock', accent: '#b39bff', glow: 'rgba(179,155,255,.50)', fg: '#ffffff', bg: 'linear-gradient(160deg,#35217a 0%,#140d33 100%)' },
+];
+const INV_ICONS = {
+  fds: `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="icFd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9dcff"/><stop offset="1" stop-color="#4da3ff"/></linearGradient></defs>
+    <path d="M32 7 L57 21 H7 Z" fill="url(#icFd)"/>
+    <rect x="12" y="25" width="7" height="21" rx="1.5" fill="url(#icFd)"/><rect x="23" y="25" width="7" height="21" rx="1.5" fill="url(#icFd)"/>
+    <rect x="34" y="25" width="7" height="21" rx="1.5" fill="url(#icFd)"/><rect x="45" y="25" width="7" height="21" rx="1.5" fill="url(#icFd)"/>
+    <rect x="8" y="48" width="48" height="5" rx="2" fill="url(#icFd)"/><rect x="5" y="54.5" width="54" height="4" rx="2" fill="#7fb8f5" opacity=".85"/></svg>`,
+  gold: `<svg viewBox="0 0 64 64" aria-hidden="true"><defs>
+    <linearGradient id="icGf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0a8"/><stop offset="1" stop-color="#c98a12"/></linearGradient>
+    <linearGradient id="icGt" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fffbe0"/><stop offset="1" stop-color="#f4c542"/></linearGradient></defs>
+    <path d="M2 55 L8 43 H28 L34 55 Z" fill="url(#icGf)"/><path d="M8 43 L11 38 H26 L28 43 Z" fill="url(#icGt)"/>
+    <path d="M30 55 L36 43 H56 L62 55 Z" fill="url(#icGf)"/><path d="M36 43 L39 38 H54 L56 43 Z" fill="url(#icGt)"/>
+    <path d="M16 41 L22 29 H42 L48 41 Z" fill="url(#icGf)"/><path d="M22 29 L25 24 H40 L42 29 Z" fill="url(#icGt)"/></svg>`,
+  land: `<svg viewBox="0 0 64 64" aria-hidden="true">
+    <circle cx="47" cy="17" r="7.5" fill="#ffd166"/>
+    <path d="M0 47 Q16 28 33 41 T64 36 V64 H0 Z" fill="#35c47a"/>
+    <path d="M0 57 Q20 41 41 52 T64 48 V64 H0 Z" fill="#1f9d5a"/>
+    <path d="M21 45 V22" stroke="#eafff3" stroke-width="2.2" stroke-linecap="round"/><path d="M21.5 22.5 L36 28 L21.5 33.5 Z" fill="#ff6b6b"/></svg>`,
+  loans: `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="icCn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd9a0"/><stop offset="1" stop-color="#e58a22"/></linearGradient></defs>
+    <rect x="12" y="45" width="40" height="9" fill="#b9650f"/><ellipse cx="32" cy="54" rx="20" ry="6" fill="#b9650f"/><ellipse cx="32" cy="45" rx="20" ry="6" fill="url(#icCn)"/>
+    <rect x="12" y="33" width="40" height="9" fill="#b9650f"/><ellipse cx="32" cy="42" rx="20" ry="6" fill="#b9650f"/><ellipse cx="32" cy="33" rx="20" ry="6" fill="url(#icCn)"/>
+    <rect x="12" y="21" width="40" height="9" fill="#b9650f"/><ellipse cx="32" cy="30" rx="20" ry="6" fill="#b9650f"/><ellipse cx="32" cy="21" rx="20" ry="6" fill="url(#icCn)"/>
+    <ellipse cx="32" cy="21" rx="12" ry="3.3" fill="none" stroke="#b9650f" stroke-width="1.4" opacity=".7"/></svg>`,
+  stocks: `<svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="icSt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dcd0ff"/><stop offset="1" stop-color="#8b6cf0"/></linearGradient></defs>
+    <rect x="7" y="40" width="9" height="17" rx="2" fill="url(#icSt)"/><rect x="21" y="32" width="9" height="25" rx="2" fill="url(#icSt)"/>
+    <rect x="35" y="36" width="9" height="21" rx="2" fill="url(#icSt)"/><rect x="49" y="22" width="9" height="35" rx="2" fill="url(#icSt)"/>
+    <path d="M6 30 L20 20 L32 25 L52 9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M43 8 L54 7 L53 18" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+};
+const INV_KEY = 'cashflow-pwa:invest';
+let invSwipeAt = 0;
+
+/* the figure under each card; falls back to the Portfolio balance when nothing is tracked in detail */
+function invValue(key) {
+  const keys = assetKeys();
+  const latest = keys.length ? state.assets[keys[keys.length - 1]] : {};
+  let v = 0;
+  if (key === 'fds') v = fdTotals(ui.year).principal;
+  else if (key === 'loans') v = loanSummary().openCapital;
+  else if (key === 'gold') v = state.gold.length ? sum(state.gold.map(g => goldInfo(g).value ?? g.invested)) : latest.Gold || 0;
+  else if (key === 'land') v = state.land.length ? landSummary().value : latest.Land || 0;
+  else v = state.stocks.length ? sum(state.stocks.map(s => (stockPrice(s.name) ? s.qty * stockPrice(s.name) : s.invested))) : latest.Stock || 0;
+  return v ? short(v) : '—';
 }
+function invPos(i) {
+  const n = INV_CARDS.length, a = Math.max(0, INV_CARDS.findIndex(c => c.key === ui.investTab));
+  let d = (((i - a) % n) + n) % n;
+  if (d > Math.floor(n / 2)) d -= n;
+  return d;
+}
+function invBody() {
+  const bodies = { gold: viewGold, stocks: viewStocks, land: viewLand, loans: viewLoans };
+  return (bodies[ui.investTab] || viewFDs)();
+}
+function viewInvest() {
+  if (!INV_CARDS.some(c => c.key === ui.investTab)) ui.investTab = 'fds';
+  const cards = INV_CARDS.map((c, i) => `
+    <button class="inv-card" type="button" role="tab" data-inv="${c.key}" data-pos="${invPos(i)}" aria-selected="${invPos(i) === 0}" aria-label="${c.label}"
+      style="--card-bg:${c.bg};--card-accent:${c.accent};--card-glow:${c.glow};--card-fg:${c.fg}">
+      <span class="ic-label">${c.label}</span><span class="ic-art">${INV_ICONS[c.key]}</span><span class="ic-val">${invValue(c.key)}</span></button>`).join('');
+  const dots = INV_CARDS.map(c => `<button class="inv-dot${c.key === ui.investTab ? ' on' : ''}" type="button" data-inv="${c.key}" aria-label="${c.label}" style="--card-accent:${c.accent}"></button>`).join('');
+  return `
+    <div class="inv-switch"><div class="inv-stage" role="tablist" aria-label="Investments">${cards}</div><div class="inv-dots">${dots}</div></div>
+    <div id="invPanel" class="inv-panel">${invBody()}</div>`;
+}
+/* move the existing cards (so they animate) and swap only the panel underneath */
+function setInvest(key) {
+  if (key === ui.investTab) return;
+  ui.investTab = key;
+  try { localStorage.setItem(INV_KEY, key); } catch (e) { /* ignore */ }
+  const panel = $('#invPanel');
+  if (!panel) return render();
+  document.querySelectorAll('.inv-card').forEach((el, i) => {
+    const np = invPos(i), op = Number(el.dataset.pos);
+    if (Math.abs(np - op) > 2) {            // wrapping card fades across instead of sweeping over the others
+      el.style.transition = 'none'; el.style.opacity = '0'; el.dataset.pos = np; void el.offsetWidth; el.style.transition = '';
+      requestAnimationFrame(() => { el.style.opacity = ''; });
+    } else el.dataset.pos = np;
+    el.setAttribute('aria-selected', String(np === 0));
+  });
+  document.querySelectorAll('.inv-dot').forEach(d => d.classList.toggle('on', d.dataset.inv === key));
+  panel.innerHTML = invBody();
+  panel.classList.remove('fade'); void panel.offsetWidth; panel.classList.add('fade');
+}
+let invStart = null;
+document.addEventListener('pointerdown', e => { invStart = e.target.closest && e.target.closest('.inv-stage') ? [e.clientX, e.clientY] : null; });
+document.addEventListener('pointercancel', () => { invStart = null; });
+document.addEventListener('pointerup', e => {
+  if (!invStart) return;
+  const dx = e.clientX - invStart[0], dy = e.clientY - invStart[1];
+  invStart = null;
+  if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    invSwipeAt = Date.now();
+    const n = INV_CARDS.length, a = INV_CARDS.findIndex(c => c.key === ui.investTab);
+    setInvest(INV_CARDS[(a + (dx < 0 ? 1 : -1) + n) % n].key);
+  }
+});
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-inv]');
+  if (el && Date.now() - invSwipeAt > 320) setInvest(el.dataset.inv);
+});
+
 
 /* ================================================================
    Gold investments
@@ -1159,6 +1272,7 @@ function viewGold() {
 }
 
 function openGoldDialog(g) {
+  if (liveGuard()) return;
   const isNew = !g;
   const d = g || { date: todayISO(), carat: 24, grams: '', price: '', invested: '', note: '' };
   const manual = g && Math.round(g.grams * g.price) !== Math.round(g.invested) ? '1' : '';
@@ -1250,6 +1364,7 @@ function openGoldRateDialog() {
    Daily: whole-day entry and download
    ================================================================ */
 function openDayDialog() {
+  if (liveGuard()) return;
   const field = (kind, c) => `<label>${esc(c)}<input type="number" inputmode="decimal" min="0" step="0.01" data-kind="${kind}" data-cat="${esc(c)}" placeholder="0"></label>`;
   const body = `
     <div class="fields"><label>Date<input name="date" type="date" required value="${todayISO()}"></label></div>
@@ -1660,6 +1775,7 @@ function uploadTemplate() {
 }
 
 function runImport() {
+  if (liveGuard()) return;
   const u = ui.up, T = UPLOAD_TYPES[u.type];
   if (!u.rows) return;
   const { items, errors } = parseUpload(u.type, u.rows, u.year);
@@ -2172,7 +2288,7 @@ function growthBanner() {
 
 const GROWTH_CLASSES = [
   { id: 'gold', names: ['Gold'] }, { id: 'stocks', names: ['Stock'] }, { id: 'usd', names: ['USD'] }, { id: 'land', names: ['Land'] },
-  { id: 'lending', names: ['Gold Loan', 'NPA'] }, { id: 'cash', names: ['Bank', 'Hand', 'Amazon Pay'] }, { id: 'epf', names: ['EPF'] },
+  { id: 'lending', names: ['Gold Loan', 'NPA'] }, { id: 'cash', names: ['Bank', 'Hand', 'Amazon Pay', 'Cash/INR'] }, { id: 'epf', names: ['EPF'] },
 ];
 
 function avgMonthlySpend(year) {
@@ -2300,9 +2416,9 @@ function viewGrowth() {
   const goldShare = share(['Gold', 'Gold Loan']);
   if (goldShare > 0.2) risks.push(['warn', `Gold (${pct(share(['Gold']), 0)}) and Gold Loan (${pct(share(['Gold Loan']), 0)}) together are <b>${pct(goldShare, 0)}</b> of your net worth, and both depend on the gold price. Gold fell about 15% this year.`]);
   const lend = fdT.principal + ls.openCapital;
-  if (lend > 0 && total) risks.push(['warn', `Open FDs and gold loans total <b>${inr(lend)}</b> (${pct(lend / total, 0)} of net worth) at 18% a year, about two to three times what banks pay (6.6–8.25%). Returns that high usually carry more risk of delay or default.${latest.NPA ? ` Your NPA line is already ${inr(latest.NPA)}.` : ''}`]);
+  if (lend > 0 && total) risks.push(['warn', `Open FDs and gold loans total <b>${inr(lend)}</b> (${pct(lend / total, 0)} of net worth) at about ${lend ? ((fdT.monthlyOpen + ls.monthlyInterest) * 1200 / lend).toFixed(1) : 0}% a year, against 6.6–8.25% at banks. A much higher return usually carries more risk of delay or default.${latest.NPA ? ` Your NPA line is already ${inr(latest.NPA)}.` : ''}`]);
   if (latest.Hand > 0) risks.push(['warn', `<b>${inr(latest.Hand)}</b> is held as cash in hand. At ${N.cpi || 6}% inflation that loses about <b>${inr(latest.Hand * (N.cpi || 6) / 100)}</b> of buying power a year.`]);
-  const liquid = sum(['Bank', 'Hand', 'Amazon Pay'].map(n => latest[n] || 0));
+  const liquid = sum(['Bank', 'Hand', 'Amazon Pay', 'Cash/INR'].map(n => latest[n] || 0));
   const spend = avgMonthlySpend(ui.year);
   if (spend > 0 && liquid > 0) risks.push(['ok', `Your liquid money (${inr(liquid)}) covers about <b>${Math.round(liquid / spend)} months</b> of spending (${inr(spend)} a month). That is far above the usual 6–12 months, so a large part is idle.`]);
   if (latest.Stock != null && total && latest.Stock / total < 0.1) risks.push(['info', `Stocks are only ${pct(latest.Stock / total, 0)} of your net worth, so equity gains or losses move your total very little.`]);
@@ -2640,8 +2756,8 @@ function openRetireDialog() {
    (ported from the Family Expense Planner artifact)
    ================================================================ */
 const FAMILY_DEFAULT = {
-  dAge: 13, sAge: 6, dSchoolYears: 5, sSchoolYears: 12,
-  schoolFee: 150000, schoolInfl: 8,
+  dAge: 5, sAge: 3, dSchoolYears: 13, sSchoolYears: 15,
+  schoolFee: 100000, schoolInfl: 8,
   govtFee: 200000, privateFee: 2000000, eduInfl: 8, course: 5.5,
   dPlan: 'govt', sPlan: 'govt',
   dMarCost: 1500000, sMarCost: 1500000, dMarAge: 25, sMarAge: 28, marInfl: 6,
@@ -2809,7 +2925,7 @@ function openFamilyDialog() {
     <div class="sheet-actions" style="flex-wrap:wrap">
       <button type="button" class="danger" data-sheet-act="off">Turn off</button>
       <button type="button" class="ghost" data-sheet-act="auto">Auto-fill blanks</button>
-      <button type="button" class="ghost" data-sheet-act="reset">My original figures</button>
+      <button type="button" class="ghost" data-sheet-act="reset">Reset to defaults</button>
       <span class="grow"></span>
       <button type="submit" class="primary">Save</button>
     </div>`;
@@ -2863,7 +2979,7 @@ function viewSettings() {
 
     <section class="card">
       <h2>Reset</h2>
-      <p class="muted" style="margin:0 0 12px">Replace everything with the original data from Cash-Flow.xlsx and fd.xlsx. Your additions will be lost.</p>
+      <p class="muted" style="margin:0 0 12px">Not available in the live copy.</p>
       <button class="danger" data-act="reset">Restore original workbook data</button>
     </section>
 
@@ -2902,6 +3018,8 @@ function render() {
   document.body.dataset.view = ui.view;
   renderHeader();
   $('#view').innerHTML = VIEWS[ui.view]();
+  document.body.dataset.live = '1';
+  liveDecorate();
   if (ui.view === 'ledger') renderLedgerList();
   updateTabs();
   if (ui.view === 'settings' && !ui.diag && !ui.diagRunning) runInstallDiag();
@@ -2961,6 +3079,7 @@ function fillCats(form, type, selected) {
   sel.innerHTML = CATS[type].map(c => `<option ${c === selected ? 'selected' : ''}>${c}</option>`).join('');
 }
 function openTxDialog(t) {
+  if (liveGuard()) return;
   const isNew = !t;
   const d = t || { type: 'expense', date: todayISO(), cat: 'Food', amount: '', note: '' };
   const body = `
@@ -3020,6 +3139,7 @@ function deleteTx(id) {
 
 /* ---- gold loans ---- */
 function openLoanDialog(L) {
+  if (liveGuard()) return;
   const isNew = !L;
   const d = L || { ref: '', given: todayISO(), capital: '', rate: 0.015, release: '' };
   const I = L ? loanInfo(L) : null;
@@ -3118,6 +3238,7 @@ function assetInputsHTML(mk) {
     </label>`).join('')}</div>`;
 }
 function openAssetDialog() {
+  if (liveGuard()) return;
   const now = todayISO().slice(0, 7);
   const keys = assetKeys();
   const initial = keys.includes(now) ? now : (keys[keys.length - 1] || now);
@@ -3185,6 +3306,7 @@ function exportCsv() {
   download(`cashflow-transactions-${todayISO()}.csv`, 'text/csv', rows.join('\n'));
 }
 function importFile(file) {
+  if (liveGuard()) return;
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
@@ -3210,6 +3332,7 @@ function importFile(file) {
   reader.readAsText(file);
 }
 function resetData() {
+  if (liveGuard()) return;
   if (!confirm('Restore the original workbook data? Anything you added will be lost.')) return;
   state = seedState();
   persist();
@@ -3236,7 +3359,7 @@ function installChecks() {
   const sw = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   return { secure, sw, addr: `${location.protocol}//${location.host}` };
 }
-const APP_FILES = ['manifest.json', 'sw.js', 'index.html', 'styles.css', 'app.js', 'data.js', 'xlsx.mini.min.js', 'icon-192.png', 'icon-512.png'];
+const APP_FILES = ['manifest.json', 'sw.js', 'index.html', 'styles.css', 'app.js', 'data.js', 'icon-192.png', 'icon-512.png'];
 async function runInstallDiag() {
   ui.diagRunning = true;
   const res = await Promise.all(APP_FILES.map(async f => {
@@ -3351,6 +3474,7 @@ document.addEventListener('click', e => {
     return render();
   }
   if (el.dataset.fdmark) {
+    liveGuard(); return;
     const [fid, key] = el.dataset.fdmark.split('|');
     const F = state.fds.find(x => x.id === fid);
     if (F) {
@@ -3447,8 +3571,239 @@ document.addEventListener('drop', e => {
 /* ================================================================
    Boot
    ================================================================ */
+/* ================================================================
+   Live mirror of AHA (read-only). This file only ever READS from Firestore.
+   ================================================================ */
+const AHA_CONFIG = {
+  apiKey: 'AIzaSyDn_xEGexA556-Ed-HrHHVqkdSWiG3qA-Q',
+  authDomain: 'aha-finance-a280d.firebaseapp.com',
+  projectId: 'aha-finance-a280d',
+  storageBucket: 'aha-finance-a280d.firebasestorage.app',
+  messagingSenderId: '1077359687348',
+  appId: '1:1077359687348:web:c20b9b3446c74b25d489e1',
+};
+const OWNER_KEY = 'cashflow-live:owner';
+const AHA_ASSETS = { bank: 'Bank', hand: 'Hand', gold: 'Gold', stock: 'Stock', usd: 'Cash/INR', epf: 'EPF', land: 'Land', npa: 'NPA', amzn: 'Amazon Pay', goldloan: 'Gold Loan' };
+const INC_MAP = { salary: 'Salary', interest: 'Interest', dividend: 'Dividend', hedging: 'Hedging', others: 'Others' };
+const EXP_MAP = { food: 'Food', cloths: 'Cloths', medical: 'Medical', travel: 'Travel', education: 'Education', rent: 'Rent', others: 'Others' };
+const live = { auth: null, db: null, user: null, unsubs: [], raw: {}, years: [], error: '', timer: null };
+
+const liveOwnerSetting = () => { try { return (localStorage.getItem(OWNER_KEY) || '').trim(); } catch (e) { return ''; } };
+const liveOwner = () => liveOwnerSetting() || (live.user ? live.user.uid : '');
+function liveGuard() { toast('Read-only copy. Make the change in AHA and it appears here.'); return true; }
+
+/* ---- turning AHA records into this app's records ---- */
+function ahaDate(s) {
+  if (!s) return '';
+  s = String(s).trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
+  m = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})/);
+  if (m) return `${m[3]}-${pad(+m[2])}-${pad(+m[1])}`;
+  return '';
+}
+const num = v => Number(v) || 0;
+function ahaDaily(year, docs) {
+  const out = [];
+  docs.forEach(d => {
+    const month = num(d.month), day = num(d.day);
+    if (!(day >= 1 && day <= 31) || month < 0 || month > 11) return;
+    const date = `${year}-${pad(month + 1)}-${pad(day)}`;
+    [['income', d.income, d.incBreak, INC_MAP], ['expense', d.expense, d.expBreak, EXP_MAP]].forEach(([type, total, brk, map]) => {
+      const parts = {};
+      let used = 0;
+      Object.entries(map).forEach(([k, label]) => { const v = num(brk && brk[k]); if (v > 0) { parts[label] = v; used += v; } });
+      const rest = num(total) - used;                       // a total typed without a breakdown
+      if (rest > 0.005) parts.Others = (parts.Others || 0) + rest;
+      Object.entries(parts).forEach(([cat, amount]) => out.push({ id: `a:${year}:${d.id}:${type}:${cat}`, date, type, cat, amount: Math.round(amount * 100) / 100, note: d.note || '' }));
+    });
+  });
+  return out;
+}
+function ahaFD(f) {
+  const given = ahaDate(f.date), capital = num(f.capital);
+  if (!given || !(capital > 0)) return null;
+  const received = {};
+  Object.entries(f.marks || {}).forEach(([k, v]) => { const m = k.match(/^(\d{4})-m(\d{1,2})$/); if (m && v === true) received[`${m[1]}-${pad(+m[2] + 1)}`] = true; });
+  const monthly = f.monthly != null ? num(f.monthly) : capital * num(f.rate || 1.5) / 100;
+  const closed = f.status === 'Closed';
+  return { id: 'a:' + f.id, given, capital, rate: monthly / capital, release: closed ? (ahaDate(f.closeDate) || given) : null,
+    finalAmount: f.finalAmount != null ? num(f.finalAmount) : null, note: [f.notes, f.closeNotes].filter(Boolean).join(' · '), received, ticks: true };
+}
+function ahaLoan(g) {
+  const given = ahaDate(g.date), capital = num(g.capital);
+  if (!given || !(capital > 0)) return null;
+  let release = null;
+  if (g.status === 'Closed') release = ahaDate(g.releaseDate) || iso(edate(parseISO(given), num(g.months)));
+  return { id: 'a:' + g.id, ref: String(g.loanNo || ''), given, capital, rate: num(g.rate || 1.5) / 100, release, note: g.notes || '' };
+}
+function ahaGold(g) {
+  const grams = num(g.grams), invested = num(g.invested), carat = num(g.carat);
+  if (!(grams > 0) || !(carat > 0)) return null;
+  return { id: 'a:' + g.id, date: ahaDate(g.date), carat, grams, invested, price: Math.round((invested / grams) * 100) / 100, note: g.note || '' };
+}
+
+/* replace a section only once every listener for it has answered from the server */
+function liveApply() {
+  const R = live.raw;
+  const all = prefix => live.years.every(y => R[`${prefix}:${y}`]);
+  let changed = false;
+  if (all('daily')) { state.tx = live.years.flatMap(y => ahaDaily(y, R[`daily:${y}`])); changed = true; }
+  if (all('portfolio')) {
+    const assets = {};
+    live.years.forEach(y => R[`portfolio:${y}`].forEach(d => {
+      const m = d.month != null ? num(d.month) : num(String(d.id).slice(1));
+      const row = {};
+      Object.entries(AHA_ASSETS).forEach(([k, label]) => { if (num(d[k]) !== 0) row[label] = num(d[k]); });
+      if (m >= 0 && m <= 11 && Object.keys(row).length) assets[`${y}-${pad(m + 1)}`] = row;
+    }));
+    state.assets = assets; state.assetNames = Object.values(AHA_ASSETS); changed = true;
+  }
+  if (R.fd) { state.fds = R.fd.map(ahaFD).filter(Boolean); changed = true; }
+  if (R.gl) { state.loans = R.gl.map(ahaLoan).filter(Boolean); changed = true; }
+  if (R.gold) { state.gold = R.gold.map(ahaGold).filter(Boolean); changed = true; }
+  if (!changed) return;
+  state.lastSync = new Date().toISOString();
+  persist();
+  liveRefreshView();
+}
+function liveRefreshView() {
+  const a = document.activeElement;
+  if (dlg.open || (a && a.tagName === 'INPUT' && a.type !== 'checkbox')) { clearTimeout(live.timer); live.timer = setTimeout(liveRefreshView, 1500); return; }
+  render();
+}
+function liveSchedule() { clearTimeout(live.timer); live.timer = setTimeout(liveApply, 250); }
+
+function liveStop() { live.unsubs.forEach(u => u()); live.unsubs = []; live.raw = {}; }
+function liveListen(key, ref) {
+  live.unsubs.push(ref.onSnapshot({ includeMetadataChanges: true }, snap => {
+    if (snap.metadata.fromCache) return;                    // never wipe the saved copy with an offline answer
+    live.raw[key] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    live.error = '';
+    liveSchedule();
+  }, err => {
+    live.error = err.code === 'permission-denied' ? 'denied' : (err.message || 'Could not read the data.');
+    liveRefreshView();
+  }));
+}
+function liveSubscribe() {
+  liveStop();
+  live.error = '';
+  const owner = liveOwner();
+  if (!owner) return;
+  if (state.ownerId && state.ownerId !== owner) clearMirror();   // never mix two people's figures
+  state.ownerId = owner;
+  const now = new Date().getFullYear();
+  live.years = range(2020, now + 1);
+  const base = `users/${owner}`;
+  live.years.forEach(y => {
+    liveListen(`daily:${y}`, live.db.collection(`${base}/years/${y}/daily`));
+    liveListen(`portfolio:${y}`, live.db.collection(`${base}/years/${y}/portfolio`));
+  });
+  ['fd', 'gl', 'gold'].forEach(n => liveListen(n, live.db.collection(`${base}/${n}`)));
+}
+function clearMirror() {
+  state.tx = []; state.assets = {}; state.loans = []; state.fds = []; state.gold = []; state.lastSync = null;
+}
+function liveInit() {
+  if (!window.firebase) { live.error = 'The Google sign-in library did not load. Check your connection and reload.'; render(); return; }
+  /* a named app keeps this sign-in separate from AHA's, even on the same website */
+  const app = firebase.apps.find(a => a.name === 'cashflowLive') || firebase.initializeApp(AHA_CONFIG, 'cashflowLive');
+  live.auth = app.auth();
+  live.db = app.firestore();
+  live.auth.onAuthStateChanged(user => {
+    live.user = user;
+    if (user) liveSubscribe(); else liveStop();
+    render();
+  });
+}
+function liveSignIn() {
+  if (!live.auth) { toast('Sign-in is not ready yet'); return; }
+  const provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  live.auth.signInWithPopup(provider).catch(e => toast('Sign-in failed: ' + e.message));
+}
+function liveSignOut() {
+  if (!confirm('Sign out and remove the copied data from this device?')) return;
+  liveStop(); clearMirror(); state.ownerId = null; persist();
+  live.auth.signOut();
+}
+function copyText(text) {
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Copied'), () => toast('Press and hold the text to copy it'));
+}
+function ruleText() {
+  const owner = liveOwnerSetting() || 'OWNER_ID';
+  const email = (liveOwnerSetting() && live.user && live.user.email) || 'second-account@gmail.com';
+  return `match /users/${owner}/{document=**} {\n  allow read: if request.auth != null\n    && request.auth.token.email_verified\n    && request.auth.token.email == '${email}';\n}`;
+}
+
+function viewSync() {
+  if (!live.user) {
+    return `
+      <section class="card dbl">
+        <div class="dbl-big" style="font-size:52px">🔄</div>
+        <h2 style="margin:8px 0 6px;font-size:18px">Connect to AHA</h2>
+        <p class="note" style="margin:0 0 14px;text-align:left">Sign in with Google to see your AHA data here. It updates by itself when you add or edit something in AHA. This copy can only read.</p>
+        <button class="primary" data-act="liveSignIn">Sign in with Google</button>
+        ${live.error ? `<p class="note neg">${esc(live.error)}</p>` : ''}
+      </section>`;
+  }
+  const other = !!liveOwnerSetting() && liveOwnerSetting() !== live.user.uid;
+  const when = state.lastSync ? new Date(state.lastSync).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not yet';
+  const denied = live.error === 'denied';
+  return `
+    <section class="card">
+      <div class="card-head"><h2>AHA connection</h2><span class="pill ${live.error ? 'warn' : state.lastSync ? 'open' : ''}">${live.error ? 'Problem' : state.lastSync ? 'Live' : 'Connecting'}</span></div>
+      <ul class="kv">
+        <li><span>Signed in as</span><span>${esc(live.user.email || '')}</span></li>
+        <li><span>Showing</span><span>${other ? 'Another account’s AHA' : 'Your own AHA'}</span></li>
+        <li><span>Last updated</span><span>${esc(when)}</span></li>
+        <li><span>Entries · FDs · loans · gold</span><span>${state.tx.length} · ${state.fds.length} · ${state.loans.length} · ${state.gold.length}</span></li>
+      </ul>
+      ${denied ? '<p class="note neg" style="margin:0 0 10px">This account is not allowed to read that data yet. Add the rule below in Firebase, then tap Refresh.</p>' : live.error ? `<p class="note neg" style="margin:0 0 10px">${esc(live.error)}</p>` : ''}
+      ${!live.error && state.lastSync && !state.tx.length && !state.fds.length && !state.loans.length ? '<p class="note" style="margin:0 0 10px">No records found. If your AHA data is under a different Google account, enter that account’s ID below.</p>' : ''}
+      <div class="btns"><button class="primary" data-act="liveRefresh">Refresh</button><button class="ghost" data-act="liveSignOut">Sign out</button></div>
+    </section>
+    <section class="card">
+      <h2>Use a second Google account</h2>
+      <p class="note" style="margin:0 0 8px">ID of the account you are signed in as now:</p>
+      <p style="margin:0 0 10px;word-break:break-all;font-weight:600">${esc(live.user.uid)}</p>
+      <button class="ghost" data-act="liveCopyId">Copy my ID</button>
+      <div class="fields" style="margin-top:14px">
+        <label>Read this account’s AHA data (ID, blank = your own)<input type="text" id="ownerId" value="${esc(liveOwnerSetting())}" placeholder="Paste the owner’s ID"></label>
+      </div>
+      <button class="ghost" data-act="liveSaveOwner" style="margin-top:10px">Save</button>
+    </section>
+    ${other || denied ? `<section class="card">
+      <h2>Firebase rule for the second account</h2>
+      <p class="note" style="margin:0 0 8px">In Firebase console → Firestore Database → Rules, add this inside the <b>documents</b> block, keep your existing rules, and publish.</p>
+      <pre class="rule">${esc(ruleText())}</pre>
+      <button class="ghost" data-act="liveCopyRule">Copy rule</button>
+    </section>` : ''}`;
+}
+
+VIEWS.upload = viewSync;
+TITLES.upload = ['Sync', 'Live from AHA'];
+Object.assign(ACTIONS, {
+  liveSignIn, liveSignOut,
+  liveRefresh: () => { liveSubscribe(); toast('Refreshing…'); },
+  liveCopyId: () => copyText(live.user.uid),
+  liveCopyRule: () => copyText(ruleText()),
+  liveSaveOwner: () => {
+    const v = ($('#ownerId').value || '').trim();
+    if (v && !/^[A-Za-z0-9_-]{6,128}$/.test(v)) { toast('That does not look like an account ID'); return; }
+    try { localStorage.setItem(OWNER_KEY, v); } catch (e) { /* ignore */ }
+    clearMirror(); state.ownerId = null; persist(); liveSubscribe(); render(); toast('Saved');
+  },
+});
+function liveDecorate() {
+  if (ui.view !== 'dashboard' || live.user) return;
+  $('#view').insertAdjacentHTML('afterbegin', `<section class="card nudge"><div class="card-head" style="margin:0"><div><h2 style="margin:0">Connect to AHA</h2><small>${state.tx.length ? 'Showing the last copy. Sign in to update it.' : 'Sign in to load your data.'}</small></div><button class="primary" data-act="liveSignIn">Sign in</button></div></section>`);
+}
+
 applyTheme(theme);
 render();
+liveInit();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
