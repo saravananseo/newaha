@@ -1838,6 +1838,34 @@ function stockGroups() {
 const plText = v => (v == null ? '—' : (v >= 0 ? '+' : '−') + inr(Math.abs(v)));
 const plCls = v => (v == null ? '' : v >= 0 ? 'pos' : 'neg');
 
+/* CSV that Excel opens directly; the first columns match the Upload format, so a file can be imported back */
+function exportRows(filename, rows) {
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  download(`${filename}-${todayISO()}.csv`, 'text/csv', '\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n'));
+}
+const r2 = n => Math.round(n * 100) / 100;
+function exportStocks() {
+  if (!state.stocks.length) return toast('No stocks to export yet');
+  const list = [...state.stocks].sort((a, b) => a.name.localeCompare(b.name) || a.date.localeCompare(b.date));
+  exportRows('stocks', [['Stock', 'Buy date', 'Quantity', 'Buy price', 'Total invested', 'Current price', 'Note', 'Value now', 'Profit or loss']].concat(list.map(s => {
+    const I = stockInfo(s);
+    return [s.name, s.date, s.qty, s.price, s.invested, I.price || '', s.note, I.value == null ? '' : r2(I.value), I.pl == null ? '' : r2(I.pl)];
+  })));
+}
+function exportLand() {
+  if (!state.land.length) return toast('No land to export yet');
+  const now = landNowKey();
+  exportRows('land-properties', [['Property', 'Start date', 'Principal', 'Interest per month %', 'Location', 'Note', 'Interest so far', 'Value now', 'As of month']].concat(landResolve().map(r => {
+    const v = r.start && r.start <= now ? landValueAt(r, now) : r.l.cost;
+    return [r.l.name, r.l.date || (r.start ? r.start + '-01' : ''), r.l.cost, r.rate == null ? '' : Number((r.rate * 100).toFixed(4)), r.l.location, r.l.note, r2(v - r.l.cost), r2(v), now];
+  })));
+}
+function exportLandMonths() {
+  const rows = landSeries();
+  if (!rows.length) return toast('No monthly figures to export yet');
+  exportRows('land-month-by-month', [['Month', 'Principal', 'Interest so far', 'Total', 'Interest this month']].concat(rows.map(r => [r.mk, r2(r.principal), r2(r.interest), r2(r.value), r2(r.change)])));
+}
+
 function viewStocks() {
   const groups = stockGroups();
   const lots = state.stocks.map(s => ({ s, I: stockInfo(s) })).sort((a, b) => b.s.date.localeCompare(a.s.date));
@@ -1887,7 +1915,7 @@ function viewStocks() {
     </section>` : ''}
 
     <div class="toolrow">
-      <span class="muted" style="font-size:13px">Tap a lot to edit it</span>
+      <button class="ghost" data-act="exportStocks">⬇ Export</button>
       <button class="primary" data-act="newStock">+ Add stock</button>
     </div>
     ${cards || '<div class="card empty">No stocks recorded yet.</div>'}
@@ -2083,6 +2111,24 @@ function landSummary(res = landResolve()) {
     yieldYr: principal ? (monthly * 12) / principal : 0, missingRate: res.some(r => r.rate == null) };
 }
 
+/* each calendar year: interest earned against what you actually had at work on 1 January (principal + interest so far) */
+function landYearReturns(res) {
+  const started = res.filter(r => r.start && r.rate != null);
+  if (!started.length) return [];
+  const firstYear = Math.min(...started.map(r => +r.start.slice(0, 4)));
+  const out = [];
+  for (let y = +landNowKey().slice(0, 4); y > firstYear && out.length < 6; y--) {
+    const openKey = `${y - 1}-12`;
+    const live = started.filter(r => r.start <= openKey);
+    if (!live.length) continue;
+    const opening = sum(live.map(r => landValueAt(r, openKey)));
+    const monthly = sum(live.map(r => r.l.cost * r.rate));
+    const compound = sum(live.map(r => landValueAt(r, openKey) * (Math.pow(1 + r.rate, 12) - 1)));
+    out.push({ y, opening, monthly, interest: monthly * 12, perMonth: monthly / opening, perYear: (monthly * 12) / opening, compound });
+  }
+  return out;
+}
+
 function viewLand() {
   const res = landResolve();
   const S = landSummary(res);
@@ -2142,6 +2188,22 @@ function viewLand() {
         <tbody>${tableRows}</tbody>
       </table></div>
     </section>` : ''}
+    ${landYearReturns(res).length ? (() => {
+      const yr = landYearReturns(res), c = yr[0];
+      return `
+    <section class="card">
+      <div class="card-head"><h2>Real return on principal + interest</h2><span class="muted">${c.y}</span></div>
+      <div class="preview" style="margin-bottom:12px">
+        <div><span>On 31 Dec ${c.y - 1}</span><b>${short(c.opening)}</b></div>
+        <div><span>Per month</span><b>${(c.perMonth * 100).toFixed(2)}%</b></div>
+        <div><span>Per year</span><b class="pos">${(c.perYear * 100).toFixed(2)}%</b></div>
+      </div>
+      <div class="scroll"><table class="tbl tight">
+        <thead><tr><th>Year</th><th>1 Jan balance</th><th>Real %</th><th>If compounded</th></tr></thead>
+        <tbody>${yr.map(r => `<tr><td>${r.y}</td><td>${short(r.opening)}</td><td class="pos">${(r.perYear * 100).toFixed(2)}%</td><td>${short(r.compound)}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <p class="note" style="margin:10px 0 0">You are paid ${inr(c.monthly)} a month on the principal only. Measured against principal plus the interest built up by 31 December ${c.y - 1}, that is ${(c.perYear * 100).toFixed(2)}% for ${c.y}. "If compounded" is what that same balance would earn in the year at your monthly rate with compounding: ${short(c.compound)} instead of ${short(c.interest)}.</p>
+    </section>`; })() : ''}
     ${ahead ? `
     <section class="card">
       <div class="card-head"><h2>Looking ahead</h2></div>
@@ -2153,7 +2215,7 @@ function viewLand() {
     </section>` : ''}
 
     <div class="toolrow">
-      <span class="muted" style="font-size:13px">Tap a property to edit it</span>
+      <div class="btns"><button class="ghost" data-act="exportLand">⬇ Properties</button><button class="ghost" data-act="exportLandMonths">⬇ Month by month</button></div>
       <button class="primary" data-act="newLand">+ Add land</button>
     </div>
     ${cards || '<div class="card empty">No land added yet. Add the principal you invested and the interest rate, or leave the rate blank to work it out from your Portfolio balance.</div>'}
@@ -3441,6 +3503,9 @@ const ACTIONS = {
   newStock: () => openStockDialog(null),
   stockPrices: () => openStockPricesDialog(),
   newLand: () => openLandDialog(null),
+  exportStocks,
+  exportLand,
+  exportLandMonths,
   retireSetup: () => openRetireDialog(),
   familySetup: () => openFamilyDialog(),
   goldRate: () => openGoldRateDialog(),
