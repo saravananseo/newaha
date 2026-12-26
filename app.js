@@ -1866,6 +1866,58 @@ function exportLandMonths() {
   exportRows('land-month-by-month', [['Month', 'Principal', 'Interest so far', 'Total', 'Interest this month']].concat(rows.map(r => [r.mk, r2(r.principal), r2(r.interest), r2(r.value), r2(r.change)])));
 }
 
+/* upload straight from the Stocks or Land page (same columns as Export and the templates) */
+function openImportDialog(type) {
+  const T = UPLOAD_TYPES[type];
+  let parsed = null;
+  const body = `
+    <label class="dropzone" style="cursor:pointer"><input type="file" id="sheetFile" accept=".xlsx,.xls,.csv" hidden><span class="dz-ic">📂</span><b id="sheetName">Tap to choose an .xlsx or .csv file</b></label>
+    <p class="note" style="margin:0">Columns: ${T.cols.map(esc).join(', ')}. Row 1 is the header. ${esc(T.tip)}</p>
+    <button type="button" class="ghost" data-sheet-act="template">Download template</button>
+    <div id="sheetPreview"></div>
+    <label class="check"><input type="checkbox" name="replace"><span>${T.replaceLabel}</span></label>
+    <div class="sheet-actions"><span class="grow"></span><button type="submit" class="primary">Import</button></div>`;
+  openSheet(`Upload ${type === 'land' ? 'land' : 'stocks'}`, body, {
+    submit: f => {
+      if (!parsed || !parsed.items.length) { toast('Choose a file with at least one valid row'); return false; }
+      const replace = f.elements.replace.checked;
+      if (replace && !confirm(T.replaceLabel + '?')) return false;
+      if (type === 'stocks') {
+        if (replace) { state.stocks = []; state.stockPrices = {}; }
+        parsed.items.forEach(({ current, ...lot }) => {
+          state.stocks.push({ id: 'T' + newId(), ...lot });
+          if (current > 0) state.stockPrices[symKey(lot.name)] = current;
+        });
+      } else {
+        if (replace) state.land = [];
+        parsed.items.forEach(i => state.land.push({ id: 'N' + newId(), ...i, values: {} }));
+      }
+      persist(); toast(`${parsed.items.length} row${parsed.items.length === 1 ? '' : 's'} imported`); render(); return true;
+    },
+    actions: {
+      template: () => exportRows(`template-${type}`, [T.headerSample || T.cols].concat(T.sample)),
+    },
+    onChange: async (f, e) => {
+      if (e.target.id !== 'sheetFile' || !e.target.files[0]) return;
+      const file = e.target.files[0];
+      const out = f.querySelector('#sheetPreview');
+      parsed = null;
+      try {
+        const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: null, blankrows: false });
+        parsed = parseUpload(type, rows, ui.year);
+        f.querySelector('#sheetName').textContent = file.name;
+        out.innerHTML = `<p style="margin:0 0 8px"><b>${parsed.items.length}</b> ready${parsed.errors.length ? ` · <span class="neg">${parsed.errors.length} skipped</span>` : ''}</p>
+          ${parsed.errors.length ? `<ul class="errs">${parsed.errors.slice(0, 5).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+          ${parsed.items.length ? previewTable(type, parsed.items) : ''}`;
+      } catch (err) {
+        console.error(err);
+        out.innerHTML = '<p class="neg" style="margin:0">That file could not be read.</p>';
+      }
+    },
+  });
+}
+
 function viewStocks() {
   const groups = stockGroups();
   const lots = state.stocks.map(s => ({ s, I: stockInfo(s) })).sort((a, b) => b.s.date.localeCompare(a.s.date));
@@ -1915,7 +1967,7 @@ function viewStocks() {
     </section>` : ''}
 
     <div class="toolrow">
-      <button class="ghost" data-act="exportStocks">⬇ Export</button>
+      <div class="btns"><button class="ghost" data-act="uploadStocks">⬆ Upload</button><button class="ghost" data-act="exportStocks">⬇ Export</button></div>
       <button class="primary" data-act="newStock">+ Add stock</button>
     </div>
     ${cards || '<div class="card empty">No stocks recorded yet.</div>'}
@@ -2215,7 +2267,7 @@ function viewLand() {
     </section>` : ''}
 
     <div class="toolrow">
-      <div class="btns"><button class="ghost" data-act="exportLand">⬇ Properties</button><button class="ghost" data-act="exportLandMonths">⬇ Month by month</button></div>
+      <div class="btns"><button class="ghost" data-act="uploadLand">⬆ Upload</button><button class="ghost" data-act="exportLand">⬇ Properties</button><button class="ghost" data-act="exportLandMonths">⬇ Month by month</button></div>
       <button class="primary" data-act="newLand">+ Add land</button>
     </div>
     ${cards || '<div class="card empty">No land added yet. Add the principal you invested and the interest rate, or leave the rate blank to work it out from your Portfolio balance.</div>'}
@@ -3421,7 +3473,7 @@ function installChecks() {
   const sw = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
   return { secure, sw, addr: `${location.protocol}//${location.host}` };
 }
-const APP_FILES = ['manifest.json', 'sw.js', 'index.html', 'styles.css', 'app.js', 'data.js', 'icon-192.png', 'icon-512.png'];
+const APP_FILES = ['manifest.json', 'sw.js', 'index.html', 'styles.css', 'app.js', 'data.js', 'xlsx.mini.min.js', 'icon-192.png', 'icon-512.png'];
 async function runInstallDiag() {
   ui.diagRunning = true;
   const res = await Promise.all(APP_FILES.map(async f => {
@@ -3503,6 +3555,8 @@ const ACTIONS = {
   newStock: () => openStockDialog(null),
   stockPrices: () => openStockPricesDialog(),
   newLand: () => openLandDialog(null),
+  uploadStocks: () => openImportDialog('stocks'),
+  uploadLand: () => openImportDialog('land'),
   exportStocks,
   exportLand,
   exportLandMonths,

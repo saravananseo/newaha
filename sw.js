@@ -2,11 +2,11 @@
    - Caches the app files one by one, so a missing file never stops installation.
    - Only answers requests for this app's own files, so other apps on the same site are untouched.
    Bump CACHE_VERSION when you change any file. */
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 const CACHE = `ahalive-${CACHE_VERSION}`;
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './data.js',
-  './manifest.json', './icon-192.png', './icon-512.png',
+  './xlsx.mini.min.js', './manifest.json', './icon-192.png', './icon-512.png',
 ];
 const SCOPE = self.registration.scope;
 const SHELL_URLS = new Set(SHELL.map(p => new URL(p, SCOPE).href));
