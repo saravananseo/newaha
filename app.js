@@ -1918,6 +1918,29 @@ function openImportDialog(type) {
   });
 }
 
+/* the monthly Stock/REIT balance kept in Portfolio (in the live copy this comes from AHA) */
+function stockBalanceCard() {
+  const keys = assetKeys().filter(k => state.assets[k].Stock != null);
+  if (!keys.length) return '';
+  const val = k => state.assets[k].Stock;
+  const lk = keys[keys.length - 1], pk = keys[keys.length - 2];
+  const d = pk ? val(lk) - val(pk) : null;
+  const recent = keys.slice(-12);
+  const rows = recent.map((k, i) => {
+    const prev = keys[keys.length - recent.length + i - 1];
+    const c = prev ? val(k) - val(prev) : null;
+    return `<tr><td>${monthShort(k, true)}</td><td>${inr(val(k))}</td><td class="${c == null ? '' : plCls(c)}">${c == null ? '—' : plText(c)}</td></tr>`;
+  }).reverse().join('');
+  return `
+    <section class="card">
+      <div class="card-head"><h2>Stock / REIT balance</h2><span class="muted">${monthShort(lk, true)}</span></div>
+      <div class="rate-big">${inr(val(lk))}</div>
+      <p class="note" style="margin:4px 0 12px">${d == null ? 'From Portfolio.' : `<span class="${plCls(d)}">${plText(d)}</span> since ${monthShort(pk, true)}. From Portfolio; changes include money you added or took out.`}</p>
+      ${recent.length > 1 ? svgLine(recent.map((k, i) => ((recent.length - 1 - i) % 2 === 0 ? monthShort(k) : '')), recent.map(val)) : ''}
+      <div class="scroll"><table class="tbl"><thead><tr><th>Month</th><th>Balance</th><th>Change</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </section>`;
+}
+
 function viewStocks() {
   const groups = stockGroups();
   const lots = state.stocks.map(s => ({ s, I: stockInfo(s) })).sort((a, b) => b.s.date.localeCompare(a.s.date));
@@ -1951,6 +1974,7 @@ function viewStocks() {
     </button>`).join('');
 
   return `
+    ${stockBalanceCard()}
     <section class="stats">
       ${kpi('Holdings', String(groups.length), `${state.stocks.length} buy lot${state.stocks.length === 1 ? '' : 's'}`)}
       ${kpi('Invested', inr(invested), 'Total cost')}
