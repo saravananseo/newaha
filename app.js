@@ -517,6 +517,62 @@ const kpi = (label, value, sub, cls = '') =>
 /* ================================================================
    Views
    ================================================================ */
+/* where this year's change in net worth came from, and what pulled it down */
+function nwBridgeCard() {
+  const y = ui.year;
+  const tx = state.tx.filter(t => +t.date.slice(0, 4) === y);
+  const keys = assetKeys().filter(k => +k.slice(0, 4) === y);
+  if (!tx.length && keys.length < 2) return '';
+  const add = (map, k, v) => { map[k] = (map[k] || 0) + v; };
+  const inc = {}, exp = {};
+  tx.forEach(t => add(t.type === 'income' ? inc : exp, t.cat, t.amount));
+  const tIn = sum(Object.values(inc)), tOut = sum(Object.values(exp));
+  const li = (label, v, sign) => `<li><span>${esc(label)}</span><span class="${sign > 0 ? 'pos' : sign < 0 ? 'neg' : ''}">${sign > 0 ? '+' : sign < 0 ? '−' : ''}${inr(Math.abs(v))}</span></li>`;
+  const sorted = m => Object.entries(m).sort((a, b) => b[1] - a[1]);
+  const lastTx = tx.map(t => t.date.slice(0, 7)).sort().pop();
+
+  let bridge = '';
+  if (keys.length >= 2) {
+    const first = keys[0], last = keys[keys.length - 1];
+    const A = state.assets[first], Z = state.assets[last];
+    const start = rowTotal(A), end = rowTotal(Z);
+    const saved = sum(tx.filter(t => { const m = t.date.slice(0, 7); return m > first && m <= last; }).map(t => (t.type === 'income' ? t.amount : -t.amount)));
+    const moves = [...new Set([...Object.keys(A), ...Object.keys(Z)])].map(n => ({ n, fresh: A[n] == null, d: (Z[n] || 0) - (A[n] || 0) }));
+    const fresh = moves.filter(m => m.fresh && m.d);
+    const up = moves.filter(m => !m.fresh && m.d > 0).sort((a, b) => b.d - a.d);
+    const down = moves.filter(m => !m.fresh && m.d < 0).sort((a, b) => a.d - b.d);
+    const freshSum = sum(fresh.map(m => m.d));
+    const other = end - start - saved - freshSum;
+    bridge = `
+      <div class="sub" style="margin:16px 0 4px">How net worth moved · ${monthShort(first, true)} to ${monthShort(last, true)}</div>
+      <ul class="kv">
+        <li><span>Net worth in ${monthShort(first, true)}</span><span>${inr(start)}</span></li>
+        ${li('Added: what you saved', saved, Math.sign(saved))}
+        ${li(other >= 0 ? 'Added: other balance changes' : 'Reduced: other balance changes', other, Math.sign(other))}
+        ${fresh.length ? li(`First recorded after ${monthShort(first)}: ${fresh.map(m => m.n).join(', ')}`, freshSum, Math.sign(freshSum)) : ''}
+        <li><span><b>Net worth in ${monthShort(last, true)}</b></span><span><b>${inr(end)}</b></span></li>
+      </ul>
+      ${fresh.length ? `<div class="risk warn"><span>⚠️</span><div>${esc(fresh.map(m => m.n).join(', '))} had no balance in ${monthShort(first)}. If you already had it then, it is not growth: the like-for-like change is <b>${plText(end - freshSum - start)}</b>, not ${plText(end - start)}.</div></div>` : ''}
+      <div class="sub" style="margin:16px 0 4px">What reduced net worth</div>
+      <ul class="kv">${down.map(m => li(m.n, m.d, -1)).join('') || '<li><span>No balance fell</span><span></span></li>'}${li('Expenses (already taken out of savings)', tOut, -1)}</ul>
+      <div class="sub" style="margin:16px 0 4px">Balances that rose</div>
+      <ul class="kv">${up.map(m => li(m.n, m.d, 1)).join('') || '<li><span>None</span><span></span></li>'}</ul>
+      <p class="note" style="margin:0">A balance change mixes price moves with money you put in or took out. Only rupee balances are recorded, so a fall in stock or gold cannot be split into the two.</p>`;
+  }
+  return `
+    <section class="card">
+      <div class="card-head"><h2>What changed your net worth</h2><span class="muted">${y}</span></div>
+      <div class="sub" style="margin:0 0 4px">Money in and out${lastTx ? ` · entries up to ${MON[+lastTx.slice(5, 7) - 1]}` : ''}</div>
+      <ul class="kv">
+        ${sorted(inc).map(([k, v]) => li(k, v, 1)).join('')}
+        <li><span><b>Total money in</b></span><span class="pos"><b>${inr(tIn)}</b></span></li>
+        ${li('Total spent', tOut, -1)}
+        <li><span><b>Saved</b></span><span><b>${inr(tIn - tOut)}</b></span></li>
+      </ul>
+      ${bridge}
+    </section>`;
+}
+
 function viewDashboard() {
   const y = ui.year, months = monthsForPeriod();
   const inc = monthlyTotals(y, 'income'), exp = monthlyTotals(y, 'expense');
@@ -613,6 +669,7 @@ function viewDashboard() {
     </section>
     <p class="note" style="margin-top:-4px">Income, expenses and savings for ${esc(periodLabel().toLowerCase())}.</p>
     ${tiles}
+    ${nwBridgeCard()}
     ${growthBanner()}
     ${retireBanner()}
 
