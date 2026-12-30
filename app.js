@@ -540,7 +540,8 @@ function nwBridgeCard() {
     const moves = [...new Set([...Object.keys(A), ...Object.keys(Z)])].map(n => ({ n, fresh: A[n] == null, d: (Z[n] || 0) - (A[n] || 0) }));
     const fresh = moves.filter(m => m.fresh && m.d);
     const up = moves.filter(m => !m.fresh && m.d > 0).sort((a, b) => b.d - a.d);
-    const down = moves.filter(m => !m.fresh && m.d < 0).sort((a, b) => a.d - b.d);
+    const TRANSFERS = ['USD', 'Cash/INR', 'Amazon Pay'];   // money moved to another account, not lost
+    const down = moves.filter(m => !m.fresh && m.d < 0 && !TRANSFERS.includes(m.n)).sort((a, b) => a.d - b.d);
     const freshSum = sum(fresh.map(m => m.d));
     const other = end - start - saved - freshSum;
     bridge = `
@@ -557,7 +558,7 @@ function nwBridgeCard() {
       <ul class="kv">${down.map(m => li(m.n, m.d, -1)).join('') || '<li><span>No balance fell</span><span></span></li>'}${li('Expenses (already taken out of savings)', tOut, -1)}</ul>
       <div class="sub" style="margin:16px 0 4px">Balances that rose</div>
       <ul class="kv">${up.map(m => li(m.n, m.d, 1)).join('') || '<li><span>None</span><span></span></li>'}</ul>
-      <p class="note" style="margin:0">A balance change mixes price moves with money you put in or took out. Only rupee balances are recorded, so a fall in stock or gold cannot be split into the two.</p>`;
+      <p class="note" style="margin:0">USD / Cash-INR and Amazon Pay are not listed as reductions, because their money is transferred to other accounts. A balance change mixes price moves with money you put in or took out. Only rupee balances are recorded, so a fall in stock or gold cannot be split into the two.</p>`;
   }
   return `
     <section class="card">
