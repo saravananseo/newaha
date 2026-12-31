@@ -812,8 +812,16 @@ function viewAssets() {
     return `<div class="card empty">No balances recorded yet.</div>
       <button class="primary" data-act="recordAssets">Record balances</button>`;
   }
-  const latest = keys[keys.length - 1], prev = keys[keys.length - 2];
-  const row = state.assets[latest], prow = prev ? state.assets[prev] : null;
+  /* month picker like AHA: defaults to the newest month with balances in the chosen year */
+  const inYear = keys.filter(k => +k.slice(0, 4) === ui.year);
+  const sel = Number(ui.assetMonth) || (inYear.length ? +inYear[inYear.length - 1].slice(5, 7) : new Date().getMonth() + 1);
+  ui.assetMonth = String(sel);
+  const latest = `${ui.year}-${pad(sel)}`;
+  const has = !!state.assets[latest];
+  const prev = keys.filter(k => k < latest).pop();
+  const chips = MON.map((m, i) => `<button class="chip${state.assets[`${ui.year}-${pad(i + 1)}`] ? '' : ' nodata'}" data-set="assetMonth" data-value="${i + 1}" aria-pressed="${sel === i + 1}">${m}</button>`).join('');
+  const picker = `<div class="hscroll" role="group" aria-label="Month">${chips}</div>`;
+  const row = state.assets[latest] || {}, prow = prev ? state.assets[prev] : null;
   const total = rowTotal(row);
   const prevTotal = prow ? rowTotal(prow) : null;
   const items = Object.keys(row)
@@ -833,10 +841,16 @@ function viewAssets() {
   const labels = keys.map(k => MON[+k.slice(5, 7) - 1]);
   const values = keys.map(k => rowTotal(state.assets[k]));
 
+  if (!has) {
+    return `${picker}
+      <div class="card empty">No balances recorded for ${MON_LONG[sel - 1]} ${ui.year}.</div>
+      <button class="primary" data-act="recordAssets">Record balances</button>`;
+  }
   return `
+    ${picker}
     ${growthBanner()}
     <section class="kpis" style="grid-template-columns:1fr">
-      ${kpi('Net worth', inr(total), `As of ${MON_LONG[+latest.slice(5, 7) - 1]} ${latest.slice(0, 4)}${prevTotal != null ? ` · ${total - prevTotal >= 0 ? '+' : '−'}${inr(Math.abs(total - prevTotal))} vs previous month` : ''}`)}
+      ${kpi('Net worth', inr(total), `As of ${MON_LONG[+latest.slice(5, 7) - 1]} ${latest.slice(0, 4)}${prevTotal != null ? ` · ${total - prevTotal >= 0 ? '+' : '−'}${inr(Math.abs(total - prevTotal))} vs ${MON[+prev.slice(5, 7) - 1]}` : ''}`)}
     </section>
 
     <section class="card">
@@ -3437,7 +3451,8 @@ function openAssetDialog() {
   if (liveGuard()) return;
   const now = todayISO().slice(0, 7);
   const keys = assetKeys();
-  const initial = keys.includes(now) ? now : (keys[keys.length - 1] || now);
+  const picked = ui.view === 'assets' && ui.assetMonth ? `${ui.year}-${pad(Number(ui.assetMonth))}` : null;
+  const initial = picked || (keys.includes(now) ? now : (keys[keys.length - 1] || now));
   const body = `
     <label>Month<input type="month" name="month" required value="${initial}"></label>
     <div id="assetInputs">${assetInputsHTML(initial)}</div>
